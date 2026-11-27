@@ -134,6 +134,11 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
 .question-title img{max-width:100%;height:auto}
 .question-title table{display:block;overflow-x:auto;font-size:16px;font-weight:400}
 .question-title pre,.answer pre{max-width:100%;overscroll-behavior-x:contain}
+.question-comments{margin:40px 0 24px;padding-top:24px;border-top:1px solid #d6ddd8}
+.question-comments h2{margin:0 0 6px;font-size:20px}
+.question-comments p{margin:0 0 18px;font-size:14px;color:#59675f}
+.question-comments [role=status]{min-height:44px;padding:12px;border-radius:8px;background:#f0f3f1}
+.question-comments .giscus{margin-top:16px}
 .copy-code{min-height:44px}
 .question-rating button{min-width:112px}
 .learning-page> a:first-child{display:inline-flex;align-items:center;min-height:44px}

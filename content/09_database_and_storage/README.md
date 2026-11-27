@@ -168,3 +168,7 @@
 * Partition tolerance
 * Data locality
 
+## 🧩 15. [Практические OA-кейсы](./15_oa_practice.md)
+
+Упражнения по WAL, partitioning, in-memory database, запросам к временным рядам и журналам событий.
+

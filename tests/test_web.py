@@ -129,9 +129,9 @@ def test_external_renderers_do_not_block_startup() -> None:
             attrs = dict(attrs)
             if tag == "template":
                 self.in_template = True
-            if not self.in_template and tag == "script":
+            if not self.in_template and tag == "script" and attrs.get("src"):
                 self.startup_scripts.append(attrs.get("src", "").split("?")[0])
-            if not self.in_template and tag == "link":
+            if not self.in_template and tag == "link" and attrs.get("rel") == "stylesheet":
                 self.startup_styles.append(attrs.get("href", "").split("?")[0])
 
         def handle_endtag(self, tag):
@@ -187,8 +187,11 @@ def test_new_material_is_available_with_complete_answers() -> None:
 
     topics = {
         "content/01_cpp/16_best_practices.md": (200, 200),
+        "content/01_cpp/17_oa_practice.md": (9, 9),
         "content/02_algorithms_and_ds/README.md": (360, 360),
+        "content/02_algorithms_and_ds/02_systems_oa.md": (28, 28),
         "content/03_concurrency/02_review_code.md": (110, 110),
+        "content/03_concurrency/03_oa_and_lld.md": (14, 14),
         "content/04_system_linux/01_operating_systems.md": (180, 180),
         "content/01_cpp/04_memory.md": (250, 250),
         "content/04_system_linux/02_linux_basic.md": (290, 290),
@@ -198,7 +201,8 @@ def test_new_material_is_available_with_complete_answers() -> None:
         "content/04_system_linux/06_sequrity.md": (100, 100),
         "content/04_system_linux/07_administration_and_devops.md": (280, 280),
         "content/04_system_linux/08_advanced.md": (230, 230),
-        "content/05_networking/02_core_networking.md": (535, 535),
+        "content/04_system_linux/09_oa_and_lld.md": (9, 9),
+        "content/05_networking/02_core_networking.md": (544, 544),
         "content/05_networking/03_transport_layer.md": (655, 655),
         "content/05_networking/04_wireless_fundamentals.md": (550, 550),
         "content/05_networking/05_lte.md": (810, 810),
@@ -214,6 +218,9 @@ def test_new_material_is_available_with_complete_answers() -> None:
         "content/06_tools_build_debug/06_ci.md": (260, 260),
         "content/06_tools_build_debug/07_type_questions.md": (105, 105),
         "content/06_tools_build_debug/08_advanced_topic.md": (160, 160),
+        "content/08_architecture_and_design/12_oa_system_design_cases.md": (17, 17),
+        "content/08_architecture_and_design/06_async_and_queue.md": (49, 49),
+        "content/09_database_and_storage/15_oa_practice.md": (13, 13),
     }
     for path, (total, answered) in topics.items():
         source = (ROOT / path).read_text()

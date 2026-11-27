@@ -58,3 +58,8 @@
 - strace / ltrace
 - perf
 - System programming (C)
+
+### [OA и LLD практика для Linux / systems](./09_oa_and_lld.md)
+- Безопасный обход файловых систем и symlink
+- In-memory файловые системы и управление ресурсами
+- Bounded logging, backup и восстановление

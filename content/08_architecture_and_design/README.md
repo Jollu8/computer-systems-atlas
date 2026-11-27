@@ -15,6 +15,8 @@
 
 👉 Это база для 30–40% всех вопросов.
 
+Для практики по темам roadmap: [отобранные OA system-design кейсы](./12_oa_system_design_cases.md).
+
 ---
 
 ## 🗄️ 2. Хранение данных (Data Storage)

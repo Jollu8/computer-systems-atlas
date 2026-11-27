@@ -16,3 +16,4 @@
 14. [Препроцессор_и_сборка](./14_macro_and_build.md)
 15. [Performance](./15_performance.md)
 16. [Best_practices](./16_best_practices.md)
+17. [Практические OA и LLD](./17_oa_practice.md)

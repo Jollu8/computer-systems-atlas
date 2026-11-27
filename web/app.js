@@ -9,6 +9,7 @@ let state = {selected: [], mode: 'ordered', onlyAnswers: false, onlyReview: fals
 let settingsExpanded = false;
 const libraryState = {query: '', open: null, scroll: 0};
 let focusOnQuestion = false;
+let commentsObserver = null;
 let actionBarObserver = null;
 let desktopLayout = null;
 function restore(saved) {
@@ -141,6 +142,10 @@ function addCodeCopyButtons(container) {
   });
 }
 function render() {
+  if (state.view !== 'study') {
+    commentsObserver?.disconnect();
+    commentsObserver = null;
+  }
   document.body.dataset.view = state.view;
   document.querySelector('#footer-source').hidden = state.view !== 'setup';
   if (state.view === 'setup') setup();
@@ -268,12 +273,6 @@ function backToTopics() {
   window.scrollTo(0, libraryState.scroll);
   document.querySelector('.library-heading').focus({preventScroll: true});
 }
-function refreshQuestion(selector) {
-  const scroll = window.scrollY;
-  study();
-  document.querySelector(selector)?.focus({preventScroll: true});
-  window.scrollTo(0, scroll);
-}
 function loadScript(url) {
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
@@ -316,6 +315,75 @@ function loadRenderResources() {
     .then(() => renderMath(root)).catch(() => {});
   loadScript(scripts[2].src).then(() => highlightCode(root)).catch(() => {});
 }
+function addQuestionComments(article, question) {
+  const config = window.GISCUS_CONFIG;
+  if (!config || !['repo', 'repoId', 'category', 'categoryId'].every(key =>
+    typeof config[key] === 'string' && config[key].trim() &&
+    !config[key].includes('[ENTER'))) return;
+
+  commentsObserver?.disconnect();
+  commentsObserver = null;
+  const section = document.createElement('section');
+  section.setAttribute('class', 'question-comments');
+  section.setAttribute('aria-labelledby', 'question-comments-heading');
+  const heading = document.createElement('h2');
+  heading.id = 'question-comments-heading';
+  heading.textContent = 'Обсуждение вопроса';
+  const description = document.createElement('p');
+  description.textContent = 'Обсуждайте вопрос, предлагайте ответы и примеры.';
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  status.textContent = 'Обсуждение загрузится при прокрутке сюда.';
+  article.append(section);
+  section.append(heading, description, status);
+
+  const load = () => {
+    status.textContent = 'Загружаем обсуждение…';
+    const script = document.createElement('script');
+    for (const [name, value] of Object.entries({
+      src: 'https://giscus.app/client.js',
+      'data-repo': config.repo,
+      'data-repo-id': config.repoId,
+      'data-category': config.category,
+      'data-category-id': config.categoryId,
+      'data-mapping': 'specific',
+      'data-term': question.id,
+      'data-strict': '0',
+      'data-reactions-enabled': '1',
+      'data-emit-metadata': '0',
+      'data-input-position': 'bottom',
+      'data-theme': 'preferred_color_scheme',
+      'data-lang': 'ru',
+      crossorigin: 'anonymous',
+    })) script.setAttribute(name, value);
+    script.async = true;
+    script.onload = () => status.remove();
+    script.onerror = () => { status.textContent = 'Не удалось загрузить обсуждение. Обновите страницу.'; };
+    section.append(script);
+  };
+
+  if (typeof IntersectionObserver === 'undefined') load();
+  else {
+    commentsObserver = new IntersectionObserver(entries => {
+      if (!entries.some(entry => entry.isIntersecting)) return;
+      commentsObserver?.disconnect();
+      commentsObserver = null;
+      load();
+    }, {rootMargin: '1000px 0px'});
+    commentsObserver.observe(section);
+  }
+}
+function addQuestionRating(article, sourceLink, question) {
+  const mark = state.marks[question.id];
+  sourceLink.insertAdjacentHTML('beforebegin', `<fieldset class="question-rating"><legend>Ваша оценка</legend><button data-mark="known" aria-pressed="${mark === 'known'}">Знаю</button><button data-mark="review" aria-pressed="${mark === 'review'}">Повторить</button></fieldset>`);
+  article.querySelectorAll('[data-mark]').forEach(button => button.onclick = () => {
+    if (state.marks[question.id] === button.dataset.mark) delete state.marks[question.id];
+    else state.marks[question.id] = button.dataset.mark;
+    article.querySelectorAll('[data-mark]').forEach(item =>
+      item.setAttribute('aria-pressed', String(state.marks[question.id] === item.dataset.mark)));
+    save();
+  });
+}
 function study() {
   const q = all.get(state.queue[state.position]);
   if (!q) { state.view = 'setup'; save(); render(); return; }
@@ -347,24 +415,40 @@ function study() {
   progress.value = state.position + 1;
   document.querySelector('#prev').disabled = state.position === 0;
   document.querySelector('#next').textContent = state.position === state.queue.length - 1 ? 'Завершить' : 'Следующий →';
-  root.querySelector('.question').innerHTML = `<p class="eyebrow">${escapeHtml(q.section)} / ${escapeHtml(q.topic)}</p><p class="group">${escapeHtml(q.group)}</p><div class="question-title" role="heading" aria-level="1" tabindex="-1">${q.question}</div>${q.answer ? `<button class="reveal" id="reveal" aria-controls="question-answer" aria-expanded="${revealed}">${revealed ? 'Скрыть ответ' : 'Показать ответ'}</button><div id="question-answer" class="answer" ${revealed ? '' : 'hidden'}>${revealed ? q.answer : ''}</div>` : '<p class="no-answer">Ответ пока не добавлен</p>'}<a class="source-link" href="../${q.id.split(':')[0]}" target="_blank" rel="noopener">Исходный материал ↗</a>`;
+  const article = root.querySelector('.question');
+  const previousQuestionId = article.dataset.questionId;
+  const comments = previousQuestionId === q.id
+    ? article.querySelector('.question-comments') : null;
+  article.innerHTML = `<p class="eyebrow">${escapeHtml(q.section)} / ${escapeHtml(q.topic)}</p><p class="group">${escapeHtml(q.group)}</p><div class="question-title" role="heading" aria-level="1" tabindex="-1">${q.question}</div>${q.answer ? `<button class="reveal" id="reveal" aria-controls="question-answer" aria-expanded="${revealed}">${revealed ? 'Скрыть ответ' : 'Показать ответ'}</button><div id="question-answer" class="answer" ${revealed ? '' : 'hidden'}>${revealed ? q.answer : ''}</div>` : '<p class="no-answer">Ответ пока не добавлен</p>'}<a class="source-link" href="../${q.id.split(':')[0]}" target="_blank" rel="noopener">Исходный материал ↗</a>`;
+  article.dataset.questionId = q.id;
+  if (comments) article.append(comments);
+  else addQuestionComments(article, q);
   renderMath(root);
   highlightCode(root);
   addCodeCopyButtons(root);
   if (revealed || !q.answer) {
-    const mark = state.marks[q.id];
-    document.querySelector('.source-link').insertAdjacentHTML('beforebegin', `<fieldset class="question-rating"><legend>Ваша оценка</legend><button data-mark="known" aria-pressed="${mark === 'known'}">Знаю</button><button data-mark="review" aria-pressed="${mark === 'review'}">Повторить</button></fieldset>`);
-    document.querySelectorAll('[data-mark]').forEach(button => button.onclick = () => {
-      if (state.marks[q.id] === button.dataset.mark) delete state.marks[q.id];
-      else state.marks[q.id] = button.dataset.mark;
-      save(); refreshQuestion(`[data-mark="${button.dataset.mark}"]`);
-    });
+    addQuestionRating(article, article.querySelector('.source-link'), q);
   }
   document.querySelector('#back-setup').onclick = backToTopics;
   document.querySelector('#prev').onclick = () => { if (state.position) state.position--; save(); showQuestion(); };
   document.querySelector('#next').onclick = () => { if (state.position + 1 < state.queue.length) state.position++; else state.view = 'done'; save(); showQuestion(); };
   const reveal = document.querySelector('#reveal');
-  if (reveal) reveal.onclick = () => { state.revealed = revealed ? state.revealed.filter(id => id !== q.id) : [...state.revealed, q.id]; save(); refreshQuestion('#reveal'); };
+  if (reveal) reveal.onclick = () => {
+    const showing = !state.revealed.includes(q.id);
+    state.revealed = showing ? [...state.revealed, q.id] : state.revealed.filter(id => id !== q.id);
+    save();
+    reveal.textContent = showing ? 'Скрыть ответ' : 'Показать ответ';
+    reveal.setAttribute('aria-expanded', String(showing));
+    const answer = article.querySelector('#question-answer');
+    answer.hidden = !showing;
+    answer.innerHTML = showing ? q.answer : '';
+    if (showing) {
+      addQuestionRating(article, article.querySelector('.source-link'), q);
+      renderMath(answer);
+      highlightCode(answer);
+      addCodeCopyButtons(answer);
+    } else article.querySelector('.question-rating')?.remove();
+  };
   if (focusOnQuestion) {
     document.querySelector('.question-title').focus({preventScroll: true});
     focusOnQuestion = false;
