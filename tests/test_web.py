@@ -131,7 +131,11 @@ def test_external_renderers_do_not_block_startup() -> None:
                 self.in_template = True
             if not self.in_template and tag == "script" and attrs.get("src"):
                 self.startup_scripts.append(attrs.get("src", "").split("?")[0])
-            if not self.in_template and tag == "link" and attrs.get("rel") == "stylesheet":
+            if (
+                not self.in_template
+                and tag == "link"
+                and attrs.get("rel") == "stylesheet"
+            ):
                 self.startup_styles.append(attrs.get("href", "").split("?")[0])
 
         def handle_endtag(self, tag):

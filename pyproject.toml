@@ -3,9 +3,9 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "c-interview-questions"
+name = "computer-systems-atlas"
 version = "0.1.0"
-description = "Structured interview preparation repository with validation, indexing and statistics generation"
+description = "A Russian-language computer systems atlas with a learning roadmap, hands-on projects, and a practice trainer"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

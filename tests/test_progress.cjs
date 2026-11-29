@@ -322,7 +322,7 @@ function studyContext({withGiscus = false} = {}) {
   const observers = [];
   if (withGiscus) {
     sandbox.window.GISCUS_CONFIG = {
-      repo: 'Jollu8/C-INTERVIEW-QUESTIONS',
+      repo: 'Jollu8/computer-systems-atlas',
       repoId: 'R_123',
       category: 'Q&A',
       categoryId: 'DIC_123',
