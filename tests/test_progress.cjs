@@ -25,6 +25,27 @@ const original = {
   position: 1, mode: 'random', view: 'study', onlyAnswers: false,
 };
 
+test('a stale tab cannot overwrite another tab or resurrect cleared progress', () => {
+  const warning = {};
+  const stale = context({querySelector: () => warning});
+  const active = context();
+  let stored = null;
+  stale.localStorage = active.localStorage = {
+    getItem: () => stored,
+    setItem: (_, value) => { stored = value; },
+  };
+  assert.equal(vm.runInContext('save()', active), true);
+  assert.equal(vm.runInContext('save()', stale), true);
+  assert.equal(vm.runInContext("state.marks.q1 = 'known'; save()", active), true);
+  assert.equal(vm.runInContext("state.marks.q2 = 'review'; save()", stale), false);
+  assert.equal(warning.hidden, false);
+  assert.deepEqual(JSON.parse(stored).marks, {q1: 'known'});
+  assert.equal(vm.runInContext('state.marks.q2', stale), 'review');
+  stored = null;
+  assert.equal(vm.runInContext('save()', active), false);
+  assert.equal(stored, null);
+});
+
 test('old progress retains position and receives empty ratings', () => {
   const restored = restore(context(), original);
   assert.equal(restored.position, 1);
@@ -147,6 +168,18 @@ test('unknown IDs are removed while current question and ratings survive', () =>
   assert.deepEqual(restored.queue, ['q2']);
   assert.equal(restored.position, 0);
   assert.deepEqual(restored.marks, {q2: 'review'});
+});
+
+test('a removed current question resumes at the next surviving question or the last one', () => {
+  const sandbox = context();
+  for (const queue of [['q1', 'gone', 'gone2', 'q2'], ['q1', 'q2', 'gone']]) {
+    const restored = restore(sandbox, {...original, queue, position: queue.indexOf('gone')});
+    assert.equal(restored.queue[restored.position], 'q2');
+    assert.equal(restored.view, 'study');
+  }
+  const empty = restore(sandbox, {...original, queue: ['gone'], position: 0});
+  assert.equal(empty.position, 0);
+  assert.equal(empty.view, 'setup');
 });
 
 test('invalid imports are rejected', () => {
@@ -313,7 +346,7 @@ function studyContext({withGiscus = false} = {}) {
   }
   document.body = new Element('body');
   document.body.dataset = {};
-  document.body.innerHTML = '<main id="app"></main><footer id="footer-source"></footer><a class="roadmap-link" href="roadmap.html">Roadmap</a>';
+  document.body.innerHTML = '<p id="storage-warning"></p><main id="app"></main><footer id="footer-source"></footer><a class="roadmap-link" href="roadmap.html">Roadmap</a>';
   document.querySelector = selector => document.body.querySelector(selector);
   document.querySelectorAll = selector => document.body.querySelectorAll(selector);
   document.documentElement = {style: {setProperty() {}, removeProperty() {}}};
@@ -340,7 +373,7 @@ function studyContext({withGiscus = false} = {}) {
       }
     };
   }
-  sandbox.localStorage = {setItem() {}};
+  sandbox.localStorage = {getItem() { return this.value ?? null; }, setItem(_, value) { this.value = value; }};
   sandbox.window.scrollY = 0;
   sandbox.window.scrollTo = (_, top) => { sandbox.window.scrollY = top; };
   vm.runInContext(`

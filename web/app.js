@@ -6,6 +6,7 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;'
 const all = new Map();
 const topics = new Map();
 let state = {selected: [], mode: 'ordered', onlyAnswers: false, onlyReview: false, marks: {}, queue: [], position: 0, revealed: [], view: 'setup'};
+let lastSave = null;
 let settingsExpanded = false;
 const libraryState = {query: '', open: null, scroll: 0};
 let focusOnQuestion = false;
@@ -19,6 +20,9 @@ function restore(saved) {
     !['ordered', 'random'].includes(saved.mode) ||
     !['setup', 'study', 'done'].includes(saved.view)) throw new Error('Invalid progress');
   const queue = [...new Set(saved.queue)].filter(id => all.has(id));
+  // If the current question disappeared, resume at the next surviving one.
+  const resumeId = saved.queue.slice(saved.position).find(id => all.has(id));
+  const position = resumeId === undefined ? Math.max(0, queue.length - 1) : queue.indexOf(resumeId);
   const marks = {};
   if (saved.marks !== undefined && (!saved.marks || typeof saved.marks !== 'object' || Array.isArray(saved.marks))) throw new Error('Invalid marks');
   for (const [id, mark] of Object.entries(saved.marks || {})) {
@@ -32,7 +36,7 @@ function restore(saved) {
     selected: [...new Set(saved.selected)].filter(id => topics.has(id)),
     mode: saved.mode, onlyAnswers: saved.onlyAnswers === true,
     onlyReview: saved.onlyReview === true, marks, queue,
-    position: Math.max(0, queue.indexOf(saved.queue[saved.position])),
+    position,
     revealed: [...new Set(saved.revealed)].filter(id => all.has(id)),
     view: queue.length ? (legacyLimitedSession && saved.view === 'study' ? 'setup' : saved.view) : 'setup',
   };
@@ -48,7 +52,8 @@ if (!catalog) {
     for (const question of topic.questions) all.set(question.id, {...question, topic: topic.title, section: section.title});
   }
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY));
+    lastSave = localStorage.getItem(KEY);
+    const saved = JSON.parse(lastSave);
     if (saved) state = restore(saved);
   } catch (_) { /* A missing or invalid save starts a new session. */ }
   const url = new URL(location.href);
@@ -74,8 +79,24 @@ if (!catalog) {
   }
 }
 function save() {
-  try { localStorage.setItem(KEY, JSON.stringify(state)); }
-  catch (_) { document.querySelector('#storage-warning').hidden = false; }
+  const warning = document.querySelector('#storage-warning');
+  try {
+    const next = JSON.stringify(state);
+    const current = localStorage.getItem(KEY);
+    if (current !== lastSave && current !== next) {
+      warning.textContent = 'Прогресс изменён в другой вкладке. Здесь автосохранение приостановлено. Экспортируйте свои изменения перед обновлением страницы.';
+      warning.hidden = false;
+      return false;
+    }
+    if (current !== next) localStorage.setItem(KEY, next);
+    lastSave = next;
+    warning.hidden = true;
+    return true;
+  } catch (_) {
+    warning.textContent = 'Не удалось сохранить прогресс. Экспортируйте его перед закрытием вкладки.';
+    warning.hidden = false;
+    return false;
+  }
 }
 function pool() {
   return [...topics.values()].filter(t => state.selected.includes(t.id)).flatMap(t => t.questions)
@@ -534,9 +555,11 @@ function addPracticeTools() {
       if (imported.app !== KEY || imported.version !== 1) throw new Error('Unknown format');
       const restored = restore(imported.state);
       if (!window.confirm('Заменить текущий прогресс данными из файла?')) return;
-      state = restored; save(); render();
+      state = restored;
+      const persisted = save();
+      render();
       const status = document.querySelector('#import-status');
-      if (status) status.textContent = 'Прогресс импортирован';
+      if (status) status.textContent = persisted ? 'Прогресс импортирован' : 'Прогресс загружен только в эту вкладку';
     } catch (_) {
       document.querySelector('#import-status').textContent = 'Не удалось импортировать файл. Выберите JSON, созданный через экспорт прогресса.';
     } finally { fileInput.value = ''; }
