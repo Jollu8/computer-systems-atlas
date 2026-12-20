@@ -19,6 +19,12 @@ let commentsController;
 let actionBarObserver = null;
 let wideLayout;
 let panelPreferences = {};
+const panelMin = 240;
+const panelMax = {left: 420, right: 380};
+let cancelPanelDrag;
+
+let panelWidths = {};
+const widthKey = KEY + '-panel-widths';
 let overlayOpen = false;
 let studyLibraryOpen = false;
 const panelKey = KEY + '-panels';
@@ -128,6 +134,11 @@ if (!catalog) {
     const savedPanels = JSON.parse(localStorage.getItem(panelKey));
     if (savedPanels && typeof savedPanels === 'object') panelPreferences = savedPanels;
   } catch (_) { /* Keep the default layout when storage is unavailable. */ }
+  try {
+    const widths = JSON.parse(localStorage.getItem(widthKey));
+    if (widths && typeof widths === 'object' && !Array.isArray(widths)) panelWidths = widths;
+  } catch (_) {}
+  window.addEventListener('resize', () => sizePanels(root.querySelector('.workspace')));
   wideLayout = window.matchMedia('(min-width: 1200px)');
   wideLayout.addEventListener('change', () => { overlayOpen = false; syncPanels(); });
   const shortcuts = document.querySelector('#enable-shortcuts');
@@ -290,6 +301,7 @@ function placeProgress() {
   anchor.after(root.querySelector('progress'));
 }
 function toggleFocus() {
+  cancelPanelDrag?.();
   const active = document.body.dataset.focusMode !== 'true';
   document.body.dataset.focusMode = String(active);
   placeProgress();
@@ -354,6 +366,7 @@ function handleShortcut(event) {
   button.click();
 }
 function render() {
+  cancelPanelDrag?.();
   root.querySelector('dialog[open]')?.close();
   if (state.view !== 'study') {
     delete document.body.dataset.focusMode;
@@ -1018,6 +1031,98 @@ function addPracticeTools() {
   };
 }
 
+function sizePanels(layout) {
+  cancelPanelDrag?.();
+  if (!layout || !wideLayout.matches) return;
+  const left = layout.querySelector('#left-panel');
+  const right = layout.querySelector('#right-panel');
+  const both = !left.hidden && !right.hidden;
+  const available = both ? layout.clientWidth - 520 - 2 * parseFloat(getComputedStyle(layout).columnGap) : Infinity;
+  const widths = {};
+  // Keep the preferred widths intact when the window temporarily limits them.
+  for (const side of ['left', 'right']) {
+    const saved = panelWidths[side];
+    const standard = side === 'left' ? Math.min(320, Math.max(280, innerWidth * .23))
+      : Math.min(300, Math.max(260, innerWidth * .21));
+    widths[side] = Number.isFinite(saved) ? Math.max(panelMin, Math.min(panelMax[side], saved)) : Math.round(standard);
+  }
+  widths.left = Math.min(widths.left, available - panelMin);
+  widths.right = Math.min(widths.right, available - widths.left);
+  for (const side of ['left', 'right']) {
+    const handle = layout.querySelector('#resize-' + side);
+    const other = side === 'left' ? 'right' : 'left';
+    handle.hidden = (side === 'left' ? left : right).hidden;
+    handle.setAttribute('aria-valuemax', Math.min(panelMax[side], available - widths[other]));
+    setPanelWidth(layout, handle, side, widths[side]);
+  }
+}
+
+function setPanelWidth(layout, handle, side, width) {
+  layout.style.setProperty('--' + side + '-width', width + 'px');
+  handle.setAttribute('aria-valuenow', width);
+}
+
+function mountSeparator(layout, panel, side, label) {
+  const handle = document.createElement('div');
+  handle.id = 'resize-' + side;
+  handle.className = 'panel-separator';
+  handle.tabIndex = 0;
+  handle.setAttribute('role', 'separator');
+  handle.setAttribute('aria-label', label);
+  handle.setAttribute('aria-controls', panel.id);
+  handle.setAttribute('aria-orientation', 'vertical');
+  handle.setAttribute('aria-valuemin', panelMin);
+  panel.insertAdjacentElement(side === 'left' ? 'afterend' : 'beforebegin', handle);
+
+  const direction = side === 'left' ? 1 : -1;
+  const current = () => Number(handle.getAttribute('aria-valuenow'));
+  const clamp = value => Math.max(panelMin, Math.min(Number(handle.getAttribute('aria-valuemax')), Math.round(value)));
+  function saveWidth(width) {
+    if (width === undefined) delete panelWidths[side];
+    else panelWidths[side] = width;
+    try { localStorage.setItem(widthKey, JSON.stringify(panelWidths)); } catch (_) {}
+    sizePanels(layout);
+  }
+  handle.ondblclick = () => saveWidth();
+  handle.onkeydown = event => {
+    const step = direction * (event.shiftKey ? 40 : 10);
+    const values = {ArrowLeft: current() - step, ArrowRight: current() + step, Home: panelMin, End: panelMax[side]};
+    if (!Object.hasOwn(values, event.key)) return;
+    event.preventDefault();
+    const width = clamp(values[event.key]);
+    if (width !== current()) saveWidth(width);
+  };
+  handle.onpointerdown = event => {
+    if (!wideLayout.matches || cancelPanelDrag || !event.isPrimary || event.button !== 0) return;
+    const start = current();
+    const widthAt = e => clamp(start + direction * (e.clientX - event.clientX));
+    let frame, pending;
+    handle.setPointerCapture(event.pointerId);
+    document.body.classList.add('resizing-panels');
+    handle.onpointermove = e => {
+      if (e.pointerId !== event.pointerId) return;
+      pending = widthAt(e);
+      if (!frame) frame = requestAnimationFrame(() => {
+        frame = null;
+        if (current() !== pending) setPanelWidth(layout, handle, side, pending);
+      });
+    };
+    function finish(width) {
+      cancelAnimationFrame(frame);
+      cancelPanelDrag = handle.onpointermove = handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = null;
+      document.body.classList.remove('resizing-panels');
+      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+      if (width !== start) saveWidth(width);
+      else setPanelWidth(layout, handle, side, start);
+    }
+    cancelPanelDrag = () => finish(start);
+    handle.onpointerup = e => { if (e.pointerId === event.pointerId) finish(widthAt(e)); };
+    handle.onpointercancel = handle.onlostpointercapture = e => {
+      if (e.pointerId === event.pointerId) finish(start);
+    };
+  };
+}
+
 // The secondary panel floats on tablets. Opening it never changes the docked preference.
 function syncPanels() {
   const layout = root.querySelector('.workspace');
@@ -1035,6 +1140,7 @@ function syncPanels() {
   }
   layout.querySelector('.panel-shade').hidden = !overlayOpen;
   layout.querySelector('.work-center').inert = overlayOpen;
+  sizePanels(layout);
 }
 function closeOverlay() {
   overlayOpen = false;
@@ -1052,6 +1158,7 @@ function mountPanels(layout, center, right) {
   for (const [side, panel, label] of [['left', left, 'Темы'], ['right', right, state.view === 'study' ? 'Прогресс' : 'Настройки']]) {
     panel.classList.add('side-panel');
     panel.id = side + '-panel';
+    mountSeparator(layout, panel, side, label);
     const button = document.createElement('button');
     button.className = 'panel-button';
     button.id = 'toggle-' + side;
