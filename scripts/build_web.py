@@ -284,12 +284,20 @@ def write_learning_pages(directory: Path, catalog: dict | None = None) -> None:
                     else:
                         raise ValueError(f"Missing learning material: {target}")
                     child.attrSet("href", link)
+        assets = ""
+        if destination == "roadmap.html":
+            assets = (
+                '<link rel="stylesheet" href="roadmap.css">'
+                '<script defer src="vendor/cytoscape.min.js"></script>'
+                '<script defer src="vendor/dagre.min.js"></script>'
+                '<script defer src="roadmap.js"></script>'
+            )
         return (
             '<!doctype html><html lang="ru"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, '
             'initial-scale=1, viewport-fit=cover">'
             f'<title>{html.escape(title)}</title>'
-            f'<link rel="stylesheet" href="{prefix}style.css"></head><body>'
+            f'<link rel="stylesheet" href="{prefix}style.css">{assets}</head><body>'
             f'<main class="learning-page"><a href="{back}">← К тренировкам</a>'
             + renderer.renderer.render(tokens, renderer.options, {})
             + '</main></body></html>\n'
