@@ -531,7 +531,7 @@ function setup() {
   root.querySelector('#choose-topics').title = 'Библиотека тем (B / И)';
   root.querySelector('#choose-settings').title = 'Настройки (S / Ы)';
   const resume = document.querySelector('#resume');
-  if (resume) resume.onclick = () => { libraryState.scroll = window.scrollY; state.view = 'study'; save(); showQuestion(); };
+  if (resume) resume.onclick = () => { libraryState.scroll = window.scrollY; state.view = 'study'; showQuestion(); };
   updateSelection();
 }
 function addSettingsToggle() {
@@ -694,10 +694,12 @@ function start() {
 function beginSession(queue) {
   revision = null;
   Object.assign(state, {queue, position: 0, revealed: [], session: {}, view: 'study'});
-  save();
   showQuestion();
 }
 function showQuestion() {
+  // study() saves the position together with the first view of a loaded question.
+  const id = state.queue[state.position];
+  if (state.view !== 'study' || state.session[id] || all.get(id)?.question === undefined) save();
   focusOnQuestion = true;
   render();
   window.scrollTo(0, 0);
@@ -984,7 +986,7 @@ function study() {
     updateStatistics();
   }
   document.querySelector('#back-setup').onclick = backToTopics;
-  document.querySelector('#prev').onclick = () => { if (state.position) state.position--; save(); showQuestion(); };
+  document.querySelector('#prev').onclick = () => { if (state.position) state.position--; showQuestion(); };
   document.querySelector('#next').onclick = () => {
     if (state.position + 1 < state.queue.length) state.position++;
     else {
@@ -992,7 +994,6 @@ function study() {
           !window.confirm('Остались непросмотренные вопросы. Завершить тренировку и сохранить оценки?')) return;
       state.view = 'done';
     }
-    save();
     showQuestion();
   };
   const reveal = document.querySelector('#reveal');
@@ -1296,6 +1297,29 @@ function renderNavigator(nav, filter = nav.dataset.filter || 'all', requestedPag
   const {counts, page, pages, indices} = navigatorPage(filter, requestedPage);
   const labels = {known: 'Знаю', review: 'Повторить', seen: 'Просмотрен без оценки', unseen: 'Не просмотрен'};
   const filters = {all: 'Все', review: 'Повторить', unmarked: 'Без оценки'};
+  // For an unfiltered page the indices stay fixed as ratings and position change.
+  if (filter === 'all' && nav.dataset.filter === filter && nav.dataset.page === String(page) &&
+      nav.dataset.total === String(state.queue.length)) {
+    for (const [key, count] of Object.entries(counts)) {
+      nav.querySelectorAll(`.nav-legend .${key} b, button[data-filter="${key}"] b`).forEach(node => {
+        if (node.textContent !== String(count)) node.textContent = count;
+      });
+    }
+    for (const button of nav.querySelectorAll('[data-index]')) {
+      const index = Number(button.dataset.index);
+      const status = state.session[state.queue[index]] || 'unseen';
+      if (button.className !== status) {
+        button.className = status;
+        button.title = `Вопрос ${index + 1}, ${labels[status]}`;
+        button.setAttribute('aria-label', button.title);
+      }
+      if (index === state.position) button.setAttribute('aria-current', 'step');
+      else if (button.hasAttribute('aria-current')) button.removeAttribute('aria-current');
+    }
+    return;
+  }
+  nav.dataset.page = page;
+  nav.dataset.total = state.queue.length;
   nav.dataset.filter = filter;
   nav.innerHTML = `
     <div class="nav-legend">${Object.entries(labels).map(([key, label]) =>
@@ -1321,7 +1345,6 @@ function renderNavigator(nav, filter = nav.dataset.filter || 'all', requestedPag
     if (index !== undefined) {
       nav.closest('dialog')?.close();
       state.position = Number(index);
-      save();
       showQuestion();
     } else {
       renderNavigator(nav, selected || filter, step ? page + Number(step) : undefined);

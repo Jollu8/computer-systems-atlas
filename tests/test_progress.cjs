@@ -5,7 +5,15 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 function context(document = {querySelector: () => ({})}) {
-  const sandbox = vm.createContext({window: {}, document});
+  document.addEventListener = () => {};
+  document.querySelectorAll ??= () => [];
+  document.head = {querySelectorAll: () => []};
+  const sandbox = vm.createContext({
+    window: {addEventListener() {}}, document, systemDark: {addEventListener() {}},
+    resolveTheme: () => 'light', AbortController, URL, URLSearchParams,
+    location: {href: 'https://example.org/', protocol: 'https:'},
+    setTimeout, clearTimeout,
+  });
   vm.runInContext(readFileSync(path.join(__dirname, '../web/app.js'), 'utf8'), sandbox);
   vm.runInContext(`
     all.set('q1', {id: 'q1', answer: 'Answer'});
@@ -264,6 +272,7 @@ function studyContext({withGiscus = false} = {}) {
       this.hidden = Object.hasOwn(this.attributes, 'hidden');
       this.disabled = Object.hasOwn(this.attributes, 'disabled');
     }
+    set className(value) { this.attributes.class = value; }
     set innerHTML(html) {
       for (const child of this.children) child.parent = null;
       this.children = [];
@@ -276,7 +285,7 @@ function studyContext({withGiscus = false} = {}) {
           child.parent = stack.at(-1);
           child.parent.children.push(child);
           if (!['br', 'hr', 'input', 'link', 'meta'].includes(tag)) stack.push(child);
-        } else {
+        } else if (token.trim()) {
           const child = new Element('#text');
           child.text = token;
           child.parent = stack.at(-1);
@@ -329,6 +338,7 @@ function studyContext({withGiscus = false} = {}) {
         this.children.push(node);
       }
     }
+    addEventListener() {}
     focus() { document.activeElement = this; }
     click() {
       if (this.disabled) return;
@@ -350,30 +360,12 @@ function studyContext({withGiscus = false} = {}) {
   document.body.innerHTML = '<p id="storage-warning"></p><main id="app"></main><footer id="footer-source"></footer><a class="roadmap-link" href="roadmap.html">Roadmap</a>';
   document.querySelector = selector => document.body.querySelector(selector);
   document.querySelectorAll = selector => document.body.querySelectorAll(selector);
-  document.documentElement = {style: {setProperty() {}, removeProperty() {}}};
+  document.documentElement = {dataset: {theme: 'light'}, style: {setProperty() {}, removeProperty() {}}};
   const sandbox = context(document);
   document.createElement = tag => new Element(tag);
-  const observers = [];
-  if (withGiscus) {
-    sandbox.window.GISCUS_CONFIG = {
-      repo: 'Jollu8/computer-systems-atlas',
-      repoId: 'R_123',
-      category: 'Q&A',
-      categoryId: 'DIC_123',
-    };
-    sandbox.IntersectionObserver = class {
-      constructor(callback, options) {
-        this.callback = callback;
-        this.options = options;
-        observers.push(this);
-      }
-      observe(target) { this.target = target; }
-      disconnect() { this.disconnected = true; }
-      trigger() {
-        if (!this.disconnected) this.callback([{target: this.target, isIntersecting: true}]);
-      }
-    };
-  }
+  if (withGiscus) sandbox.window.GISCUS_CONFIG = {
+    repo: 'Jollu8/computer-systems-atlas', repoId: 'R_123', category: 'Q&A', categoryId: 'DIC_123',
+  };
   sandbox.localStorage = {getItem() { return this.value ?? null; }, setItem(_, value) { this.value = value; }};
   sandbox.window.scrollY = 0;
   sandbox.window.scrollTo = (_, top) => { sandbox.window.scrollY = top; };
@@ -391,7 +383,7 @@ function studyContext({withGiscus = false} = {}) {
     showQuestion();
   `, sandbox);
   const snapshot = () => JSON.parse(vm.runInContext('JSON.stringify(state)', sandbox));
-  return {sandbox, document, snapshot, observers};
+  return {sandbox, document, snapshot};
 }
 
 test('revealing and rating a scrolled question retains its navigation controls', () => {
@@ -467,31 +459,36 @@ test('repeated Next after scrolling advances hidden answers using the same butto
   assert.equal(document.querySelector('#prev').disabled, true);
 });
 
-test('Giscus keeps its thread on answer changes and preloads near the viewport', () => {
-  const {sandbox, document, observers} = studyContext({withGiscus: true});
-  const firstSection = document.querySelector('.question-comments');
-  const firstObserver = observers[0];
-  assert.equal(firstObserver.options.rootMargin, '1000px 0px');
-  assert.equal(document.querySelector('.question-comments script'), null);
+test('navigation persists a loaded question and its position in one write', () => {
+  const {sandbox, document} = studyContext();
+  const storage = new Map([['interview-practice-v1', sandbox.localStorage.value]]);
+  const writes = [];
+  sandbox.localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem(key, value) { storage.set(key, value); writes.push(JSON.parse(value)); },
+  };
+  document.querySelector('#next').click();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].position, 1);
+  assert.equal(writes[0].changes['topic:q1'].status, 'seen');
+  document.querySelector('#prev').click();
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].position, 0);
+});
 
+test('Giscus loads only on demand and keeps its thread on answer changes', () => {
+  const {document} = studyContext({withGiscus: true});
+  const frame = () => document.querySelector('.question-comments iframe');
+  assert.equal(frame(), null);
+  document.querySelector('.question-comments button').click();
+  const first = frame();
+  assert.equal(new URL(first.src).searchParams.get('term'), 'topic:q0');
   document.querySelector('#reveal').click();
   document.querySelector('[data-mark="known"]').click();
-  assert.equal(document.querySelector('.question-comments'), firstSection);
-  assert.equal(document.querySelector('.question-comments script'), null);
-
-  firstObserver.trigger();
-  const firstScript = document.querySelector('.question-comments script');
-  assert.equal(firstScript.getAttribute('data-mapping'), 'specific');
-  assert.equal(firstScript.getAttribute('data-term'), 'topic:q0');
-  assert.equal(firstScript.getAttribute('data-lang'), 'ru');
-  assert.equal(firstObserver.disconnected, true);
-
+  assert.equal(frame(), first);
   document.querySelector('#next').click();
-  assert.equal(document.querySelector('.question-comments script'), null);
-  observers[1].trigger();
-  const nextScript = document.querySelector('.question-comments script');
-  assert.equal(nextScript.getAttribute('data-term'), 'topic:q1');
-  assert.equal(sandbox.window.GISCUS_CONFIG.repoId, 'R_123');
+  assert.equal(first.parent, null);
+  assert.equal(frame(), null);
 });
 
 for (const size of [1, 50, 500, 20000]) {
