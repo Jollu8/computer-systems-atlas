@@ -4,11 +4,29 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#185f4b">
+  <script>
+    // Resolve the palette before the stylesheet and deferred catalog load.
+    const systemDark = matchMedia('(prefers-color-scheme: dark)');
+    let themePreference = 'system';
+    try {
+      const saved = localStorage.getItem('atlas-theme');
+      if (saved === 'light' || saved === 'dark') themePreference = saved;
+    } catch {}
+    function resolveTheme() {
+      const theme = themePreference === 'system' ? (systemDark.matches ? 'dark' : 'light') : themePreference;
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.dataset.preference = themePreference;
+      document.querySelector('meta[name="theme-color"]').content = theme === 'dark' ? '#171e25' : '#ffffff';
+      return theme;
+    }
+    resolveTheme();
+  </script>
   <title>Computer Systems Atlas — тренажёр</title>
-  <link rel="stylesheet" href="style.css?v=83db68c65203183c">
+  <link rel="stylesheet" href="style.css?v=3207279cd4c4a769">
   <template id="render-resources">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/github-dark.min.css">
+    <link rel="stylesheet" data-code-theme="light" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/github.min.css">
+    <link rel="stylesheet" data-code-theme="dark" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/github-dark.min.css">
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
     <script defer src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/highlight.min.js"></script>
@@ -22,10 +40,23 @@
     };
   </script>
   <script defer src="data.js?v=78e9475d6a3aed4c"></script>
-  <script defer src="app.js?v=4ef198c89f9388b1"></script>
+  <script defer src="app.js?v=33c2bb866be8d8b4"></script>
 </head>
 <body>
-  <header class="topbar"><a class="brand" href="index.html"><span class="brandmark" aria-hidden="true">CS</span><span lang="en">Computer Systems Atlas</span></a><nav aria-label="Обучение"><a class="roadmap-link" href="roadmap.html">Учебный план <span aria-hidden="true">→</span></a></nav></header>
+  <header class="topbar"><a class="brand" href="index.html"><span class="brandmark" aria-hidden="true">CS</span><span lang="en">Computer Systems Atlas</span></a><nav aria-label="Обучение"><a class="roadmap-link" href="roadmap.html">Учебный план <span aria-hidden="true">→</span></a>
+    <label class="theme-picker">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+        <path data-mode="system" d="M3 4h18v13H3zM12 17v4m-5 0h10"/>
+        <path data-mode="light" d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>
+        <path data-mode="dark" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
+      </svg>
+      <select aria-label="Тема оформления">
+        <option value="system">Системная</option>
+        <option value="light">Светлая</option>
+        <option value="dark">Тёмная</option>
+      </select>
+    </label>
+  </nav></header>
   <main id="app"><p role="status">Загрузка тем…</p></main>
   <dialog id="shortcut-help" aria-labelledby="shortcut-heading">
     <form method="dialog"><button aria-label="Закрыть справку" autofocus>×</button></form>

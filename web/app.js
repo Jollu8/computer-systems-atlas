@@ -1,5 +1,33 @@
 "use strict";
 const root = document.querySelector('#app');
+function syncCommentsTheme(frame) {
+  frame.contentWindow?.postMessage({
+    giscus: {setConfig: {theme: document.documentElement.dataset.theme}}
+  }, 'https://giscus.app');
+}
+
+function updateTheme() {
+  const theme = resolveTheme();
+  document.querySelectorAll('.theme-picker').forEach(picker => {
+    const select = picker.querySelector('select');
+    select.value = themePreference;
+    picker.title = 'Тема оформления · ' + select.selectedOptions[0].text;
+  });
+  document.head.querySelectorAll('[data-code-theme]').forEach(link => {
+    link.media = link.dataset.codeTheme === theme ? 'all' : 'not all';
+  });
+  document.querySelectorAll('.question-comments iframe').forEach(syncCommentsTheme);
+}
+
+document.addEventListener('change', event => {
+  if (!event.target.matches('.theme-picker select')) return;
+  themePreference = event.target.value;
+  try { localStorage.setItem('atlas-theme', themePreference); } catch {}
+  updateTheme();
+});
+systemDark.addEventListener('change', updateTheme);
+updateTheme();
+
 const KEY = 'interview-practice-v1';
 const catalog = window.QUESTION_CATALOG;
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -264,7 +292,7 @@ function addCodeCopyButtons(container) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'copy-code';
-    button.textContent = 'Копировать';
+    button.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg>Копировать';
     button.setAttribute('aria-label', 'Копировать код примера');
     button.onclick = async () => {
       button.disabled = true;
@@ -290,7 +318,7 @@ function addCodeCopyButtons(container) {
 }
 function bindHelp(container) {
   const settings = container.querySelector('#choose-settings');
-  (settings || container).insertAdjacentHTML(settings ? 'afterend' : 'beforeend', '<button class="shortcut-button" aria-label="Горячие клавиши" aria-haspopup="dialog" title="Горячие клавиши (?)">?</button>');
+  (settings || container).insertAdjacentHTML(settings ? 'afterend' : 'beforeend', '<button class="shortcut-button" aria-label="Горячие клавиши" aria-haspopup="dialog" title="Горячие клавиши (?)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .4-1 1-1 2m0 3h.01"/></svg></button>');
   container.querySelector('.shortcut-button').onclick = () => document.querySelector('#shortcut-help').showModal();
 }
 function placeProgress() {
@@ -398,7 +426,7 @@ function observeActionBar() {
 function libraryMarkup() {
   return `<section class="library" aria-label="Темы">${catalog.sections.map((s, index) => {
       const qs = s.topics.flatMap(t => t.questions);
-      return `<details data-library-section="${s.id}" ${(libraryState.open === null ? index === 0 : libraryState.open.includes(s.id)) ? 'open' : ''}><summary><span class="section-number">${String(index + 1).padStart(2, '0')}</span><span class="section-name">${escapeHtml(s.title)}<small>${qs.length ? countText(qs) : 'Материалы раздела'}</small><small class="section-selected" data-selected-section="${s.id}" hidden></small></span><span class="expand" aria-hidden="true">+</span></summary>
+      return `<details data-library-section="${s.id}" ${(libraryState.open === null ? index === 0 : libraryState.open.includes(s.id)) ? 'open' : ''}><summary><span class="section-number">${String(index + 1).padStart(2, '0')}</span><span class="section-name">${escapeHtml(s.title)}<small>${qs.length ? countText(qs) : 'Материалы раздела'}</small><small class="section-selected" data-selected-section="${s.id}" hidden></small></span><span class="expand" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></span></summary>
         ${s.plan ? `<a class="plan-link" href="${escapeHtml(s.plan)}">Темы и материалы раздела →</a>` : ''}${s.topics.length ? `<div class="topic-list"><label class="select-all"><input type="checkbox" data-section="${s.id}"> Весь раздел</label>${s.topics.map(t => `<label class="topic"><input type="checkbox" data-topic="${t.id}" ${state.selected.includes(t.id) ? 'checked' : ''}><span>${escapeHtml(t.title)}<small>${countText(t.questions)}</small></span></label>`).join('')}</div>` : '<p class="empty-section">Вопросы ещё не добавлены. Откройте материалы раздела.</p>'}</details>`;
     }).join('')}</section>`;
 }
@@ -714,7 +742,13 @@ function loadRenderResources() {
   if (loadRenderResources.started) return;
   loadRenderResources.started = true;
   const resources = document.querySelector('#render-resources').content;
-  resources.querySelectorAll('link').forEach(link => document.head.append(link.cloneNode(true)));
+  resources.querySelectorAll('link').forEach(link => {
+    const sheet = link.cloneNode(true);
+    if (sheet.dataset.codeTheme && sheet.dataset.codeTheme !== document.documentElement.dataset.theme) {
+      sheet.media = 'not all';
+    }
+    document.head.append(sheet);
+  });
   // KaTeX auto-render depends on KaTeX; highlighting loads independently.
   const scripts = [...resources.querySelectorAll('script')];
   loadScript(scripts[0].src).then(() => loadScript(scripts[1].src))
@@ -771,12 +805,13 @@ function addQuestionComments(article, question) {
       repo: config.repo, repoId: config.repoId, category: config.category,
       categoryId: config.categoryId, term: question.id, strict: '0',
       origin: url.href, backLink: url.href, session: anonymous ? '' : session,
-      theme: 'preferred_color_scheme', reactionsEnabled: '1', emitMetadata: '0',
+      theme: document.documentElement.dataset.theme, reactionsEnabled: '1', emitMetadata: '0',
       inputPosition: 'bottom', description: document.querySelector('meta[name="description"]')?.content || '',
     });
     frame = document.createElement('iframe');
     frame.title = 'Обсуждение вопроса';
     frame.allow = 'clipboard-write';
+    frame.addEventListener('load', event => syncCommentsTheme(event.currentTarget), {once: true});
     frame.src = 'https://giscus.app/ru/widget?' + params;
     timer = setTimeout(fail, 20000);
     panel.append(frame);
@@ -848,7 +883,10 @@ function mobileStudy(article) {
     <button class="more-actions" popovertarget="study-menu" aria-label="Ещё действия">•••</button>
     <div id="study-menu" popover></div>`);
   const menu = top.querySelector('#study-menu');
-  menu.append(article.querySelector('.source-link'));
+  const picker = document.querySelector('.topbar .theme-picker').cloneNode(true);
+  picker.prepend('Тема');
+  picker.querySelector('select').value = themePreference;
+  menu.append(article.querySelector('.source-link'), picker);
   const toggle = article.querySelector('.question-comments > button');
   if (toggle) {
     const shortcut = document.createElement('button');
@@ -1162,7 +1200,7 @@ function mountPanels(layout, center, right) {
     const button = document.createElement('button');
     button.className = 'panel-button';
     button.id = 'toggle-' + side;
-    button.textContent = label;
+    button.innerHTML = `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M${side === 'left' ? 9 : 15} 4v16"/></svg>${label}`;
     button.setAttribute('aria-controls', panel.id);
     document.querySelector('.topbar nav').before(button);
     button.onclick = () => {
