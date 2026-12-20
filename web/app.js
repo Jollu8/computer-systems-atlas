@@ -13,6 +13,19 @@ let focusOnQuestion = false;
 let commentsObserver = null;
 let actionBarObserver = null;
 let desktopLayout = null;
+let mobileLayout = {matches: false};
+
+function fitMobileViewport() {
+  const viewport = window.visualViewport;
+  const html = document.documentElement;
+  if (mobileLayout.matches && viewport && viewport.scale === 1) {
+    html.style.setProperty('--visible-height', viewport.height + 'px');
+    html.style.setProperty('--visible-top', viewport.offsetTop + 'px');
+  } else {
+    html.style.removeProperty('--visible-height');
+    html.style.removeProperty('--visible-top');
+  }
+}
 function restore(saved) {
   if (!saved || !['queue', 'selected', 'revealed'].every(key =>
     Array.isArray(saved[key]) && saved[key].every(id => typeof id === 'string')) ||
@@ -69,10 +82,18 @@ if (!catalog) {
     url.searchParams.delete('topic');
     history.replaceState(null, '', url.href);
   }
+  mobileLayout = window.matchMedia('(max-width: 768px)');
   desktopLayout = window.matchMedia('(min-width: 901px)');
   desktopLayout.addEventListener('change', positionProgressTools);
+  mobileLayout.addEventListener('change', () => {
+    fitMobileViewport();
+    render();
+  });
+  window.visualViewport?.addEventListener('resize', fitMobileViewport);
+  window.visualViewport?.addEventListener('scroll', fitMobileViewport);
+  fitMobileViewport();
   render();
-  if (topic) {
+  if (topic && !mobileLayout.matches) {
     const input = [...document.querySelectorAll('[data-topic]')].find(el => el.dataset.topic === topic.id);
     input.closest('.topic').scrollIntoView({block: 'center'});
     input.focus({preventScroll: true});
@@ -163,6 +184,7 @@ function addCodeCopyButtons(container) {
   });
 }
 function render() {
+  root.querySelector('dialog[open]')?.close();
   if (state.view !== 'study') {
     commentsObserver?.disconnect();
     commentsObserver = null;
@@ -211,6 +233,7 @@ function setup() {
   document.querySelector('#start').onclick = start;
   addPracticeTools();
   addSettingsToggle();
+  if (mobileLayout.matches) mobileSetup();
   const resume = document.querySelector('#resume');
   if (resume) resume.onclick = () => { libraryState.scroll = window.scrollY; state.view = 'study'; save(); showQuestion(); };
   updateSelection();
@@ -274,7 +297,97 @@ function updateSelection() {
     label.textContent = `Выбрано тем: ${selected}`;
   });
   updateSettingsSummary();
+  updateMobileSummary(count);
 }
+
+function mobileSetup() {
+  const layout = root.querySelector('.setup-layout');
+  const library = layout.querySelector('.library');
+  const settings = layout.querySelector('.settings');
+  root.querySelector('.mobile-heading').textContent = 'Моя тренировка';
+  root.querySelector('.library-intro').remove();
+  root.querySelector('.total').remove();
+  layout.before(layout.querySelector('.setup-actions'));
+  layout.insertAdjacentHTML('beforebegin', `
+    <div class="selection-summary">
+      <button id="choose-topics" aria-haspopup="dialog"></button>
+      <button id="choose-settings" aria-haspopup="dialog">Настройки</button>
+      <p class="mode-summary"></p>
+      <ul class="chosen-topics"></ul>
+    </div>
+    <dialog class="setup-drawer" aria-label="Подборка вопросов">
+      <div class="drawer-header">
+        <div role="tablist" aria-label="Подборка">
+          <button role="tab" id="topics-tab" aria-controls="topics-panel">Темы</button>
+          <button role="tab" id="options-tab" aria-controls="options-panel">Настройки</button>
+        </div>
+        <button class="drawer-close" aria-label="Закрыть">×</button>
+      </div>
+      <button class="drawer-done primary"></button>
+    </dialog>`);
+  const drawer = root.querySelector('.setup-drawer');
+  const done = drawer.querySelector('.drawer-done');
+  done.before(layout);
+  const tabs = [...drawer.querySelectorAll('[role=tab]')];
+  const panels = [library, settings];
+  function select(index) {
+    tabs.forEach((tab, i) => {
+      tab.setAttribute('aria-selected', String(i === index));
+      tab.tabIndex = i === index ? 0 : -1;
+      panels[i].hidden = i !== index;
+    });
+    tabs[index].focus({preventScroll: true});
+  }
+  tabs.forEach((tab, i) => {
+    panels[i].id = tab.getAttribute('aria-controls');
+    panels[i].setAttribute('role', 'tabpanel');
+    panels[i].setAttribute('aria-labelledby', tab.id);
+    tab.onclick = () => select(i);
+    tab.onkeydown = event => {
+      if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+        event.preventDefault();
+        select(event.key === 'Home' ? 0 : event.key === 'End' ? 1 : 1 - i);
+      }
+    };
+  });
+  drawer.querySelector('.drawer-close').onclick = done.onclick = () => drawer.close();
+  drawer.onclick = event => {
+    if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) drawer.close();
+  };
+  function open(index) {
+    drawer.showModal();
+    select(index);
+  }
+  root.querySelector('#choose-topics').onclick = () => open(0);
+  root.querySelector('#choose-settings').onclick = () => open(1);
+}
+
+function updateMobileSummary(count) {
+  const choose = root.querySelector('#choose-topics');
+  if (!choose) return;
+  choose.textContent = state.selected.length ? 'Изменить темы' : 'Выбрать темы';
+  choose.classList.toggle('primary', !state.selected.length);
+  root.querySelector('.mode-summary').textContent = root.querySelector('#settings-summary').textContent;
+  root.querySelector('.drawer-done').textContent = `Готово · ${count.toLocaleString('ru')} ${questionWord(count)}`;
+  const list = root.querySelector('.chosen-topics');
+  list.replaceChildren(...state.selected.map((id, index) => {
+    const row = document.createElement('li');
+    const title = topics.get(id).title;
+    row.textContent = title;
+    const remove = document.createElement('button');
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', 'Удалить тему «' + title + '»');
+    remove.onclick = () => {
+      const input = root.querySelector('[data-topic="' + CSS.escape(id) + '"]');
+      input.checked = false;
+      input.dispatchEvent(new Event('change'));
+      (list.children[index]?.querySelector('button') || list.lastElementChild?.querySelector('button') || choose).focus();
+    };
+    row.append(remove);
+    return row;
+  }));
+}
+
 function start() {
   let queue = pool();
   if (!queue.length) return;
@@ -394,13 +507,47 @@ function addQuestionComments(article, question) {
     commentsObserver.observe(section);
   }
 }
-function addQuestionRating(article, sourceLink, question) {
+function mobileStudy(article) {
+  const nav = root.querySelector('.question-nav');
+  const reveal = article.querySelector('#reveal');
+  if (reveal) nav.insertBefore(reveal, nav.querySelector('#prev'));
+  const top = root.querySelector('.study-top');
+  top.insertAdjacentHTML('beforeend', `
+    <button class="more-actions" popovertarget="study-menu" aria-label="Ещё действия">•••</button>
+    <div id="study-menu" popover></div>`);
+  const menu = top.querySelector('#study-menu');
+  menu.append(article.querySelector('.source-link'));
+  const comments = article.querySelector('.question-comments');
+  if (comments) {
+    comments.hidden = true;
+    comments.tabIndex = -1;
+    const toggle = document.createElement('button');
+    toggle.textContent = 'Обсуждение';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.onclick = () => {
+      menu.hidePopover();
+      comments.hidden = !comments.hidden;
+      toggle.textContent = comments.hidden ? 'Обсуждение' : 'Свернуть обсуждение';
+      toggle.setAttribute('aria-expanded', String(!comments.hidden));
+      if (!comments.hidden) {
+        comments.focus({preventScroll: true});
+        comments.scrollIntoView({block: 'start'});
+      }
+    };
+    menu.append(toggle);
+  }
+  article.scrollTop = 0;
+}
+
+function addQuestionRating(article, question) {
+  const container = mobileLayout.matches ? root.querySelector('.question-nav') : article;
+  const anchor = mobileLayout.matches ? container : article.querySelector('.source-link');
   const mark = state.marks[question.id];
-  sourceLink.insertAdjacentHTML('beforebegin', `<fieldset class="question-rating"><legend>Ваша оценка</legend><button data-mark="known" aria-pressed="${mark === 'known'}">Знаю</button><button data-mark="review" aria-pressed="${mark === 'review'}">Повторить</button></fieldset>`);
-  article.querySelectorAll('[data-mark]').forEach(button => button.onclick = () => {
+  anchor.insertAdjacentHTML(mobileLayout.matches ? 'afterbegin' : 'beforebegin', `<fieldset class="question-rating"><legend>Ваша оценка</legend><button data-mark="known" aria-pressed="${mark === 'known'}">Знаю</button><button data-mark="review" aria-pressed="${mark === 'review'}">Повторить</button></fieldset>`);
+  container.querySelectorAll('[data-mark]').forEach(button => button.onclick = () => {
     if (state.marks[question.id] === button.dataset.mark) delete state.marks[question.id];
     else state.marks[question.id] = button.dataset.mark;
-    article.querySelectorAll('[data-mark]').forEach(item =>
+    container.querySelectorAll('[data-mark]').forEach(item =>
       item.setAttribute('aria-pressed', String(state.marks[question.id] === item.dataset.mark)));
     save();
   });
@@ -430,12 +577,16 @@ function study() {
   if (!root.querySelector('.question')) {
     root.innerHTML = '<div class="study-top"><button class="text-button" id="back-setup">← К темам</button><span></span></div><progress aria-label="Прогресс"></progress><article class="question"></article><nav class="question-nav" aria-label="Навигация по вопросам"><button id="prev">← Назад</button><button class="primary" id="next"></button></nav>';
   }
+  if (root.querySelector('.more-actions')) {
+    root.querySelectorAll('.more-actions, #study-menu, .question-nav #reveal, .question-nav .question-rating')
+      .forEach(el => el.remove());
+  }
   root.querySelector('.study-top span').textContent = `${state.position + 1} / ${state.queue.length}`;
   const progress = root.querySelector('progress');
   progress.max = state.queue.length;
   progress.value = state.position + 1;
   document.querySelector('#prev').disabled = state.position === 0;
-  document.querySelector('#next').textContent = state.position === state.queue.length - 1 ? 'Завершить' : 'Следующий →';
+  document.querySelector('#next').textContent = state.position === state.queue.length - 1 ? 'Завершить' : mobileLayout.matches ? 'Далее →' : 'Следующий →';
   const article = root.querySelector('.question');
   const previousQuestionId = article.dataset.questionId;
   const comments = previousQuestionId === q.id
@@ -448,8 +599,10 @@ function study() {
   highlightCode(root);
   addCodeCopyButtons(root);
   if (revealed || !q.answer) {
-    addQuestionRating(article, article.querySelector('.source-link'), q);
+    addQuestionRating(article, q);
   }
+  if (mobileLayout.matches) mobileStudy(article);
+  else if (comments) { comments.hidden = false; comments.removeAttribute('tabindex'); }
   document.querySelector('#back-setup').onclick = backToTopics;
   document.querySelector('#prev').onclick = () => { if (state.position) state.position--; save(); showQuestion(); };
   document.querySelector('#next').onclick = () => { if (state.position + 1 < state.queue.length) state.position++; else state.view = 'done'; save(); showQuestion(); };
@@ -464,11 +617,11 @@ function study() {
     answer.hidden = !showing;
     answer.innerHTML = showing ? q.answer : '';
     if (showing) {
-      addQuestionRating(article, article.querySelector('.source-link'), q);
+      addQuestionRating(article, q);
       renderMath(answer);
       highlightCode(answer);
       addCodeCopyButtons(answer);
-    } else article.querySelector('.question-rating')?.remove();
+    } else root.querySelector('.question-rating')?.remove();
   };
   if (focusOnQuestion) {
     document.querySelector('.question-title').focus({preventScroll: true});
@@ -533,7 +686,7 @@ function addPracticeTools() {
     state.selected = [];
     document.querySelectorAll('[data-topic]').forEach(input => input.checked = false);
     updateSelection(); save();
-    document.querySelector('.library-heading').focus({preventScroll: true});
+    (root.querySelector('dialog[open] #topic-search') || root.querySelector('.library-heading')).focus({preventScroll: true});
   };
   applySearch();
   document.querySelector('.settings').insertAdjacentHTML('beforeend', '<div class="progress-tools"><h3>Прогресс</h3><button id="export-progress">Экспорт</button><button id="import-progress">Импорт</button><input id="progress-file" type="file" accept="application/json,.json" hidden><p id="import-status" role="status" class="muted"></p></div>');
@@ -558,6 +711,7 @@ function addPracticeTools() {
       state = restored;
       const persisted = save();
       render();
+      if (mobileLayout.matches) root.querySelector('#choose-settings')?.click();
       const status = document.querySelector('#import-status');
       if (status) status.textContent = persisted ? 'Прогресс импортирован' : 'Прогресс загружен только в эту вкладку';
     } catch (_) {
