@@ -12,7 +12,11 @@ const libraryState = {query: '', open: null, scroll: 0};
 let focusOnQuestion = false;
 let commentsObserver = null;
 let actionBarObserver = null;
-let desktopLayout = null;
+let wideLayout;
+let panelPreferences = {};
+let overlayOpen = false;
+let studyLibraryOpen = false;
+const panelKey = KEY + '-panels';
 let mobileLayout = {matches: false};
 
 function fitMobileViewport() {
@@ -83,9 +87,17 @@ if (!catalog) {
     history.replaceState(null, '', url.href);
   }
   mobileLayout = window.matchMedia('(max-width: 768px)');
-  desktopLayout = window.matchMedia('(min-width: 901px)');
-  desktopLayout.addEventListener('change', positionProgressTools);
+  try {
+    const savedPanels = JSON.parse(localStorage.getItem(panelKey));
+    if (savedPanels && typeof savedPanels === 'object') panelPreferences = savedPanels;
+  } catch (_) { /* Keep the default layout when storage is unavailable. */ }
+  wideLayout = window.matchMedia('(min-width: 1200px)');
+  wideLayout.addEventListener('change', () => { overlayOpen = false; syncPanels(); });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && overlayOpen) closeOverlay();
+  });
   mobileLayout.addEventListener('change', () => {
+    root.replaceChildren();
     fitMobileViewport();
     render();
   });
@@ -189,6 +201,10 @@ function render() {
     commentsObserver?.disconnect();
     commentsObserver = null;
   }
+  if (document.body.dataset.view !== state.view || mobileLayout.matches) {
+    overlayOpen = studyLibraryOpen = false;
+    document.querySelectorAll('.panel-button').forEach(button => button.remove());
+  }
   document.body.dataset.view = state.view;
   document.querySelector('#footer-source').hidden = state.view !== 'setup';
   if (state.view === 'setup') setup();
@@ -207,16 +223,14 @@ function observeActionBar() {
     actionBarObserver.observe(bar);
   }
 }
-function setup() {
-  root.innerHTML = `<div class="page-heading"><h1 class="library-heading" tabindex="-1"><span class="desktop-heading">Библиотека тем</span><span class="mobile-heading">Выберите темы</span></h1><span class="total"><strong>${all.size.toLocaleString('ru')}</strong><span>вопросов</span></span>
-    ${state.queue.length ? `<div class="resume"><span>Сохранённая тренировка · ${state.position + 1} из ${state.queue.length}</span><button id="resume" aria-label="Продолжить сохранённую подборку" title="Продолжить сохранённую подборку"><span class="resume-label">Продолжить</span><span aria-hidden="true">→</span></button></div>` : ''}</div>
-    <p class="library-intro">Отметьте интересующие темы и начните короткую тренировку.</p>
-    <div class="setup-layout"><section class="library" aria-label="Темы">${catalog.sections.map((s, index) => {
+function libraryMarkup() {
+  return `<section class="library" aria-label="Темы">${catalog.sections.map((s, index) => {
       const qs = s.topics.flatMap(t => t.questions);
       return `<details data-library-section="${s.id}" ${(libraryState.open === null ? index === 0 : libraryState.open.includes(s.id)) ? 'open' : ''}><summary><span class="section-number">${String(index + 1).padStart(2, '0')}</span><span class="section-name">${escapeHtml(s.title)}<small>${qs.length ? countText(qs) : 'Материалы раздела'}</small><small class="section-selected" data-selected-section="${s.id}" hidden></small></span><span class="expand" aria-hidden="true">+</span></summary>
         ${s.plan ? `<a class="plan-link" href="${escapeHtml(s.plan)}">Темы и материалы раздела →</a>` : ''}${s.topics.length ? `<div class="topic-list"><label class="select-all"><input type="checkbox" data-section="${s.id}"> Весь раздел</label>${s.topics.map(t => `<label class="topic"><input type="checkbox" data-topic="${t.id}" ${state.selected.includes(t.id) ? 'checked' : ''}><span>${escapeHtml(t.title)}<small>${countText(t.questions)}</small></span></label>`).join('')}</div>` : '<p class="empty-section">Вопросы ещё не добавлены. Откройте материалы раздела.</p>'}</details>`;
-    }).join('')}</section>
-    <aside class="settings"><p class="eyebrow">ВАША ПОДБОРКА</p><h2>Настроить тренировку</h2><fieldset><legend>Порядок вопросов</legend><div class="segmented"><label><input type="radio" name="mode" value="ordered" ${state.mode === 'ordered' ? 'checked' : ''}><span>По порядку</span></label><label><input type="radio" name="mode" value="random" ${state.mode === 'random' ? 'checked' : ''}><span>Случайно</span></label></div></fieldset><label class="answer-filter"><input id="only-answers" type="checkbox" ${state.onlyAnswers ? 'checked' : ''}> Только с ответами</label><div class="setup-actions"><div class="selection-count" role="status" aria-live="polite" aria-atomic="true"><div class="selection-total"><strong id="selected-count"></strong><span id="selected-count-label">вопросов</span></div><p id="empty-hint" class="muted"></p></div><button class="primary" id="start"><span class="desktop-label">Начать тренировку →</span><span class="mobile-label">Начать →</span></button></div></aside></div>`;
+    }).join('')}</section>`;
+}
+function bindLibrary() {
   document.querySelectorAll('[data-topic]').forEach(input => input.onchange = () => {
     state.selected = [...document.querySelectorAll('[data-topic]:checked')].map(el => el.dataset.topic); updateSelection(); save();
   });
@@ -228,12 +242,60 @@ function setup() {
     document.querySelectorAll('[data-topic]').forEach(el => el.checked = state.selected.includes(el.dataset.topic));
     updateSelection(); save();
   });
+  document.querySelector('.library').insertAdjacentHTML('afterbegin', '<div class="topic-search"><div class="search-heading"><label for="topic-search">Поиск по темам</label><button class="text-button" id="clear-selection" type="button" hidden>Сбросить выбор</button></div><div class="search-field"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="topic-search" type="search" placeholder="Например, STL или Linux" autocomplete="off" enterkeyhint="search"><button id="clear-search" type="button" aria-label="Очистить поиск" hidden>×</button></div><p id="search-empty" class="muted" role="status" hidden>Ничего не найдено. Попробуйте другое название.</p></div>');
+  const sections = [...document.querySelectorAll('.library details')];
+  if (libraryState.open === null) libraryState.open = sections.filter(section => section.open).map(section => section.dataset.librarySection);
+  sections.forEach(section => section.ontoggle = () => {
+    if (!libraryState.query.trim()) libraryState.open = sections.filter(element => element.open).map(element => element.dataset.librarySection);
+  });
+  const search = document.querySelector('#topic-search');
+  const applySearch = () => {
+    if (!libraryState.query.trim() && search.value.trim()) libraryState.open = sections.filter(section => section.open).map(section => section.dataset.librarySection);
+    libraryState.query = search.value;
+    const query = search.value.trim().toLocaleLowerCase('ru');
+    document.querySelector('#clear-search').hidden = !search.value;
+    sections.forEach((element, index) => {
+      const section = catalog.sections[index];
+      const sectionMatch = section.title.toLocaleLowerCase('ru').includes(query);
+      let visible = 0;
+      element.querySelectorAll('.topic').forEach(label => {
+        const topic = topics.get(label.querySelector('input').dataset.topic);
+        label.hidden = Boolean(query) && !sectionMatch && !topic.title.toLocaleLowerCase('ru').includes(query);
+        if (!label.hidden) visible++;
+      });
+      element.hidden = Boolean(query) && !sectionMatch && !visible;
+      element.open = query ? !element.hidden : libraryState.open.includes(section.id);
+      const selectAll = element.querySelector('.select-all');
+      if (selectAll) selectAll.hidden = Boolean(query) && !sectionMatch;
+    });
+    document.querySelector('#search-empty').hidden = sections.some(section => !section.hidden);
+  };
+  search.value = libraryState.query;
+  search.oninput = applySearch;
+  search.onkeydown = event => { if (event.key === 'Enter') search.blur(); };
+  document.querySelector('#clear-search').onclick = () => { search.value = ''; applySearch(); search.focus({preventScroll: true}); };
+  document.querySelector('#clear-selection').onclick = () => {
+    state.selected = [];
+    document.querySelectorAll('[data-topic]').forEach(input => input.checked = false);
+    updateSelection(); save();
+    (root.querySelector('dialog[open] #topic-search, .workspace #topic-search') || root.querySelector('.library-heading')).focus({preventScroll: true});
+  };
+  applySearch();
+}
+function setup() {
+  root.innerHTML = `<div class="page-heading"><h1 class="library-heading" tabindex="-1"><span class="desktop-heading">Библиотека тем</span><span class="mobile-heading">Выберите темы</span></h1><span class="total"><strong>${all.size.toLocaleString('ru')}</strong><span>вопросов</span></span>
+    ${state.queue.length ? `<div class="resume"><span>Сохранённая тренировка · ${state.position + 1} из ${state.queue.length}</span><button id="resume" aria-label="Продолжить сохранённую подборку" title="Продолжить сохранённую подборку"><span class="resume-label">Продолжить</span><span aria-hidden="true">→</span></button></div>` : ''}</div>
+    <p class="library-intro">Отметьте интересующие темы и начните короткую тренировку.</p>
+    <div class="setup-layout">${libraryMarkup()}
+    <aside class="settings"><p class="eyebrow">ВАША ПОДБОРКА</p><h2>Настроить тренировку</h2><fieldset><legend>Порядок вопросов</legend><div class="segmented"><label><input type="radio" name="mode" value="ordered" ${state.mode === 'ordered' ? 'checked' : ''}><span>По порядку</span></label><label><input type="radio" name="mode" value="random" ${state.mode === 'random' ? 'checked' : ''}><span>Случайно</span></label></div></fieldset><label class="answer-filter"><input id="only-answers" type="checkbox" ${state.onlyAnswers ? 'checked' : ''}> Только с ответами</label><div class="setup-actions"><div class="selection-count" role="status" aria-live="polite" aria-atomic="true"><div class="selection-total"><strong id="selected-count"></strong><span id="selected-count-label">вопросов</span></div><p id="empty-hint" class="muted"></p></div><button class="primary" id="start"><span class="desktop-label">Начать тренировку →</span><span class="mobile-label">Начать →</span></button></div></aside></div>`;
   document.querySelectorAll('[name=mode]').forEach(input => input.onchange = () => { state.mode = input.value; updateSelection(); save(); });
   document.querySelector('#only-answers').onchange = event => { state.onlyAnswers = event.target.checked; updateSelection(); save(); };
   document.querySelector('#start').onclick = start;
+  bindLibrary();
   addPracticeTools();
   addSettingsToggle();
   if (mobileLayout.matches) mobileSetup();
+  else desktopSetup();
   const resume = document.querySelector('#resume');
   if (resume) resume.onclick = () => { libraryState.scroll = window.scrollY; state.view = 'study'; save(); showQuestion(); };
   updateSelection();
@@ -257,20 +319,7 @@ function addSettingsToggle() {
   toggle.onclick = () => { settingsExpanded = !settingsExpanded; update(); };
   update();
   settings.querySelector('h2').after(toggle, options);
-  positionProgressTools();
-}
-function positionProgressTools() {
-  const settings = root.querySelector('.settings');
-  if (!settings) return;
-  const progress = settings.querySelector('.progress-tools');
-  const active = document.activeElement;
-  const hadFocus = progress.contains(active);
-  const container = desktopLayout.matches ? settings : settings.querySelector('.training-options');
-  container.append(progress);
-  if (hadFocus) {
-    const target = !desktopLayout.matches && !settingsExpanded ? settings.querySelector('.settings-toggle') : active;
-    target.focus({preventScroll: true});
-  }
+  if (!mobileLayout.matches) settings.append(settings.querySelector('.progress-tools'));
 }
 function updateSettingsSummary() {
   const summary = document.querySelector('#settings-summary');
@@ -278,11 +327,8 @@ function updateSettingsSummary() {
   summary.textContent = [state.mode === 'random' ? 'Случайный порядок' : 'По порядку', state.onlyAnswers ? 'с ответами' : '', state.onlyReview ? 'на повторение' : ''].filter(Boolean).join(' · ');
 }
 function updateSelection() {
-  const count = pool().length;
-  document.querySelector('#selected-count').textContent = count.toLocaleString('ru');
-  document.querySelector('#selected-count-label').textContent = questionWord(count);
-  document.querySelector('#start').disabled = !count;
-  document.querySelector('#empty-hint').textContent = !state.selected.length ? 'Выберите темы' : !count ? 'Нет вопросов по фильтрам' : `Выбрано тем: ${state.selected.length}`;
+  if (state.view === 'setup') updateSetupCount();
+
   document.querySelector('#clear-selection').hidden = !state.selected.length;
   document.querySelectorAll('[data-topic]').forEach(input => input.closest('.topic').classList.toggle('is-selected', input.checked));
   document.querySelectorAll('[data-section]').forEach(input => {
@@ -296,10 +342,25 @@ function updateSelection() {
     label.hidden = !selected;
     label.textContent = `Выбрано тем: ${selected}`;
   });
+}
+function updateSetupCount() {
+  const count = pool().length;
+  document.querySelector('#selected-count').textContent = count.toLocaleString('ru');
+  document.querySelector('#selected-count-label').textContent = questionWord(count);
+  document.querySelector('#start').disabled = !count;
+  document.querySelector('#empty-hint').textContent = !state.selected.length ? 'Выберите темы' : !count ? 'Нет вопросов по фильтрам' : `Выбрано тем: ${state.selected.length}`;
   updateSettingsSummary();
-  updateMobileSummary(count);
+  updateSummary(count);
 }
 
+function selectionSummary() {
+  return `<div class="selection-summary">
+      <button id="choose-topics" ${mobileLayout.matches ? 'aria-haspopup="dialog"' : ''}></button>
+      <button id="choose-settings" ${mobileLayout.matches ? 'aria-haspopup="dialog"' : ''}>Настройки</button>
+      <p class="mode-summary"></p>
+      <ul class="chosen-topics"></ul>
+    </div>`;
+}
 function mobileSetup() {
   const layout = root.querySelector('.setup-layout');
   const library = layout.querySelector('.library');
@@ -309,12 +370,7 @@ function mobileSetup() {
   root.querySelector('.total').remove();
   layout.before(layout.querySelector('.setup-actions'));
   layout.insertAdjacentHTML('beforebegin', `
-    <div class="selection-summary">
-      <button id="choose-topics" aria-haspopup="dialog"></button>
-      <button id="choose-settings" aria-haspopup="dialog">Настройки</button>
-      <p class="mode-summary"></p>
-      <ul class="chosen-topics"></ul>
-    </div>
+    ${selectionSummary()}
     <dialog class="setup-drawer" aria-label="Подборка вопросов">
       <div class="drawer-header">
         <div role="tablist" aria-label="Подборка">
@@ -362,13 +418,14 @@ function mobileSetup() {
   root.querySelector('#choose-settings').onclick = () => open(1);
 }
 
-function updateMobileSummary(count) {
+function updateSummary(count) {
   const choose = root.querySelector('#choose-topics');
   if (!choose) return;
   choose.textContent = state.selected.length ? 'Изменить темы' : 'Выбрать темы';
   choose.classList.toggle('primary', !state.selected.length);
   root.querySelector('.mode-summary').textContent = root.querySelector('#settings-summary').textContent;
-  root.querySelector('.drawer-done').textContent = `Готово · ${count.toLocaleString('ru')} ${questionWord(count)}`;
+  const done = root.querySelector('.drawer-done');
+  if (done) done.textContent = `Готово · ${count.toLocaleString('ru')} ${questionWord(count)}`;
   const list = root.querySelector('.chosen-topics');
   list.replaceChildren(...state.selected.map((id, index) => {
     const row = document.createElement('li');
@@ -508,9 +565,6 @@ function addQuestionComments(article, question) {
   }
 }
 function mobileStudy(article) {
-  const nav = root.querySelector('.question-nav');
-  const reveal = article.querySelector('#reveal');
-  if (reveal) nav.insertBefore(reveal, nav.querySelector('#prev'));
   const top = root.querySelector('.study-top');
   top.insertAdjacentHTML('beforeend', `
     <button class="more-actions" popovertarget="study-menu" aria-label="Ещё действия">•••</button>
@@ -539,23 +593,24 @@ function mobileStudy(article) {
   article.scrollTop = 0;
 }
 
-function addQuestionRating(article, question) {
-  const container = mobileLayout.matches ? root.querySelector('.question-nav') : article;
-  const anchor = mobileLayout.matches ? container : article.querySelector('.source-link');
+function addQuestionRating(question) {
   const mark = state.marks[question.id];
-  anchor.insertAdjacentHTML(mobileLayout.matches ? 'afterbegin' : 'beforebegin', `<fieldset class="question-rating"><legend>Ваша оценка</legend><button data-mark="known" aria-pressed="${mark === 'known'}">Знаю</button><button data-mark="review" aria-pressed="${mark === 'review'}">Повторить</button></fieldset>`);
+  const container = root.querySelector('.question-nav');
+  container.insertAdjacentHTML('afterbegin', `<fieldset class="question-rating"><legend>Ваша оценка</legend><button data-mark="known" aria-pressed="${mark === 'known'}">Знаю</button><button data-mark="review" aria-pressed="${mark === 'review'}">Повторить</button></fieldset>`);
   container.querySelectorAll('[data-mark]').forEach(button => button.onclick = () => {
     if (state.marks[question.id] === button.dataset.mark) delete state.marks[question.id];
     else state.marks[question.id] = button.dataset.mark;
     container.querySelectorAll('[data-mark]').forEach(item =>
       item.setAttribute('aria-pressed', String(state.marks[question.id] === item.dataset.mark)));
     save();
+    updateStatistics();
   });
 }
 function study() {
   const q = all.get(state.queue[state.position]);
   if (!q) { state.view = 'setup'; save(); render(); return; }
   if (q.question === undefined) {
+    document.querySelectorAll('.panel-button').forEach(button => button.remove());
     root.innerHTML = '<p role="status">Загрузка вопросов…</p><button id="back-loading">К темам</button>';
     observeActionBar();
     document.querySelector('#back-loading').onclick = backToTopics;
@@ -577,10 +632,9 @@ function study() {
   if (!root.querySelector('.question')) {
     root.innerHTML = '<div class="study-top"><button class="text-button" id="back-setup">← К темам</button><span></span></div><progress aria-label="Прогресс"></progress><article class="question"></article><nav class="question-nav" aria-label="Навигация по вопросам"><button id="prev">← Назад</button><button class="primary" id="next"></button></nav>';
   }
-  if (root.querySelector('.more-actions')) {
-    root.querySelectorAll('.more-actions, #study-menu, .question-nav #reveal, .question-nav .question-rating')
-      .forEach(el => el.remove());
-  }
+  if (catalog && !mobileLayout.matches && !root.querySelector('.workspace')) desktopStudy();
+  root.querySelectorAll('.more-actions, #study-menu, .question-nav #reveal, .question-nav .question-rating')
+    .forEach(el => el.remove());
   root.querySelector('.study-top span').textContent = `${state.position + 1} / ${state.queue.length}`;
   const progress = root.querySelector('progress');
   progress.max = state.queue.length;
@@ -591,18 +645,29 @@ function study() {
   const previousQuestionId = article.dataset.questionId;
   const comments = previousQuestionId === q.id
     ? article.querySelector('.question-comments') : null;
-  article.innerHTML = `<p class="eyebrow">${escapeHtml(q.section)} / ${escapeHtml(q.topic)}</p><p class="group">${escapeHtml(q.group)}</p><div class="question-title" role="heading" aria-level="1" tabindex="-1">${q.question}</div>${q.answer ? `<button class="reveal" id="reveal" aria-controls="question-answer" aria-expanded="${revealed}">${revealed ? 'Скрыть ответ' : 'Показать ответ'}</button><div id="question-answer" class="answer" ${revealed ? '' : 'hidden'}>${revealed ? q.answer : ''}</div>` : '<p class="no-answer">Ответ пока не добавлен</p>'}<a class="source-link" href="../${q.id.split(':')[0]}" target="_blank" rel="noopener">Исходный материал ↗</a>`;
+  article.innerHTML = `<p class="eyebrow">${escapeHtml(q.section)} / ${escapeHtml(q.topic)}</p><p class="group">${escapeHtml(q.group)}</p><div class="question-title" role="heading" aria-level="1" tabindex="-1">${q.question}</div>${q.answer ? `<div id="question-answer" class="answer" ${revealed ? '' : 'hidden'}>${revealed ? q.answer : ''}</div>` : '<p class="no-answer">Ответ пока не добавлен</p>'}<a class="source-link" href="../${q.id.split(':')[0]}" target="_blank" rel="noopener">Исходный материал ↗</a>`;
   article.dataset.questionId = q.id;
   if (comments) article.append(comments);
   else addQuestionComments(article, q);
-  renderMath(root);
-  highlightCode(root);
-  addCodeCopyButtons(root);
+  renderMath(article);
+  highlightCode(article);
+  addCodeCopyButtons(article);
   if (revealed || !q.answer) {
-    addQuestionRating(article, q);
+    addQuestionRating(q);
   }
+  if (q.answer) root.querySelector('#prev').insertAdjacentHTML('beforebegin', `<button class="reveal" id="reveal" aria-controls="question-answer" aria-expanded="${revealed}">${revealed ? 'Скрыть ответ' : 'Показать ответ'}</button>`);
   if (mobileLayout.matches) mobileStudy(article);
-  else if (comments) { comments.hidden = false; comments.removeAttribute('tabindex'); }
+  else if (root.querySelector('.workspace')) {
+    article.scrollTop = 0;
+    updateStatistics();
+    const section = article.querySelector('.question-comments');
+    if (section) {
+      const details = document.createElement('details');
+      details.innerHTML = '<summary>Обсуждение вопроса</summary>';
+      section.before(details);
+      details.append(section);
+    }
+  }
   document.querySelector('#back-setup').onclick = backToTopics;
   document.querySelector('#prev').onclick = () => { if (state.position) state.position--; save(); showQuestion(); };
   document.querySelector('#next').onclick = () => { if (state.position + 1 < state.queue.length) state.position++; else state.view = 'done'; save(); showQuestion(); };
@@ -617,7 +682,7 @@ function study() {
     answer.hidden = !showing;
     answer.innerHTML = showing ? q.answer : '';
     if (showing) {
-      addQuestionRating(article, q);
+      addQuestionRating(q);
       renderMath(answer);
       highlightCode(answer);
       addCodeCopyButtons(answer);
@@ -650,45 +715,6 @@ function addPracticeTools() {
   const reviewCount = Object.values(state.marks).filter(mark => mark === 'review').length;
   document.querySelector('#only-answers').closest('label').insertAdjacentHTML('afterend', `<label class="answer-filter"><input id="only-review" type="checkbox" ${state.onlyReview ? 'checked' : ''}> Только «Повторить» (${reviewCount})</label>`);
   document.querySelector('#only-review').onchange = event => { state.onlyReview = event.target.checked; updateSelection(); save(); };
-  document.querySelector('.library').insertAdjacentHTML('afterbegin', '<div class="topic-search"><div class="search-heading"><label for="topic-search">Поиск по темам</label><button class="text-button" id="clear-selection" type="button" hidden>Сбросить выбор</button></div><div class="search-field"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="topic-search" type="search" placeholder="Например, STL или Linux" autocomplete="off" enterkeyhint="search"><button id="clear-search" type="button" aria-label="Очистить поиск" hidden>×</button></div><p id="search-empty" class="muted" role="status" hidden>Ничего не найдено. Попробуйте другое название.</p></div>');
-  const sections = [...document.querySelectorAll('.library details')];
-  if (libraryState.open === null) libraryState.open = sections.filter(section => section.open).map(section => section.dataset.librarySection);
-  sections.forEach(section => section.ontoggle = () => {
-    if (!libraryState.query.trim()) libraryState.open = sections.filter(element => element.open).map(element => element.dataset.librarySection);
-  });
-  const search = document.querySelector('#topic-search');
-  const applySearch = () => {
-    if (!libraryState.query.trim() && search.value.trim()) libraryState.open = sections.filter(section => section.open).map(section => section.dataset.librarySection);
-    libraryState.query = search.value;
-    const query = search.value.trim().toLocaleLowerCase('ru');
-    document.querySelector('#clear-search').hidden = !search.value;
-    sections.forEach((element, index) => {
-      const section = catalog.sections[index];
-      const sectionMatch = section.title.toLocaleLowerCase('ru').includes(query);
-      let visible = 0;
-      element.querySelectorAll('.topic').forEach(label => {
-        const topic = topics.get(label.querySelector('input').dataset.topic);
-        label.hidden = Boolean(query) && !sectionMatch && !topic.title.toLocaleLowerCase('ru').includes(query);
-        if (!label.hidden) visible++;
-      });
-      element.hidden = Boolean(query) && !sectionMatch && !visible;
-      element.open = query ? !element.hidden : libraryState.open.includes(section.id);
-      const selectAll = element.querySelector('.select-all');
-      if (selectAll) selectAll.hidden = Boolean(query) && !sectionMatch;
-    });
-    document.querySelector('#search-empty').hidden = sections.some(section => !section.hidden);
-  };
-  search.value = libraryState.query;
-  search.oninput = applySearch;
-  search.onkeydown = event => { if (event.key === 'Enter') search.blur(); };
-  document.querySelector('#clear-search').onclick = () => { search.value = ''; applySearch(); search.focus({preventScroll: true}); };
-  document.querySelector('#clear-selection').onclick = () => {
-    state.selected = [];
-    document.querySelectorAll('[data-topic]').forEach(input => input.checked = false);
-    updateSelection(); save();
-    (root.querySelector('dialog[open] #topic-search') || root.querySelector('.library-heading')).focus({preventScroll: true});
-  };
-  applySearch();
   document.querySelector('.settings').insertAdjacentHTML('beforeend', '<div class="progress-tools"><h3>Прогресс</h3><button id="export-progress">Экспорт</button><button id="import-progress">Импорт</button><input id="progress-file" type="file" accept="application/json,.json" hidden><p id="import-status" role="status" class="muted"></p></div>');
   document.querySelector('#export-progress').onclick = () => {
     const blob = new Blob([JSON.stringify({app: KEY, version: 1, state}, null, 2)], {type: 'application/json'});
@@ -718,4 +744,104 @@ function addPracticeTools() {
       document.querySelector('#import-status').textContent = 'Не удалось импортировать файл. Выберите JSON, созданный через экспорт прогресса.';
     } finally { fileInput.value = ''; }
   };
+}
+
+// The secondary panel floats on tablets. Opening it never changes the docked preference.
+function syncPanels() {
+  const layout = root.querySelector('.workspace');
+  if (!layout || mobileLayout.matches) return;
+  const study = state.view === 'study';
+  for (const side of ['left', 'right']) {
+    const panel = layout.querySelector('#' + side + '-panel');
+    const floating = !wideLayout.matches && side === (study ? 'left' : 'right');
+    const open = floating ? overlayOpen : study && side === 'left' ? studyLibraryOpen :
+      panelPreferences[state.view + side] !== false;
+    panel.hidden = !open;
+    panel.inert = overlayOpen && !floating;
+    panel.classList.toggle('floating', floating);
+    document.querySelector('#toggle-' + side).setAttribute('aria-expanded', String(open));
+  }
+  layout.querySelector('.panel-shade').hidden = !overlayOpen;
+  layout.querySelector('.work-center').inert = overlayOpen;
+}
+function closeOverlay() {
+  overlayOpen = false;
+  syncPanels();
+  document.querySelector(state.view === 'study' ? '#toggle-left' : '#toggle-right')?.focus();
+}
+function mountPanels(layout, center, right) {
+  const left = layout.querySelector('.library');
+  layout.classList.add('workspace');
+  center.className = 'work-center';
+  left.after(center);
+  layout.insertAdjacentHTML('beforeend', '<div class="panel-shade" hidden></div>');
+  layout.querySelector('.panel-shade').onclick = closeOverlay;
+  document.querySelectorAll('.panel-button').forEach(button => button.remove());
+  for (const [side, panel, label] of [['left', left, 'Темы'], ['right', right, state.view === 'study' ? 'Прогресс' : 'Настройки']]) {
+    panel.classList.add('side-panel');
+    panel.id = side + '-panel';
+    const button = document.createElement('button');
+    button.className = 'panel-button';
+    button.id = 'toggle-' + side;
+    button.textContent = label;
+    button.setAttribute('aria-controls', panel.id);
+    document.querySelector('.topbar nav').before(button);
+    button.onclick = () => {
+      const open = panel.hidden;
+      if (panel.classList.contains('floating')) overlayOpen = open;
+      else if (side === 'left' && state.view === 'study') studyLibraryOpen = open;
+      else {
+        panelPreferences[state.view + side] = open;
+        try { localStorage.setItem(panelKey, JSON.stringify(panelPreferences)); } catch (_) {}
+      }
+      syncPanels();
+      if (overlayOpen) panel.querySelector('input, button:not([hidden])')?.focus();
+    };
+  }
+  syncPanels();
+}
+function desktopSetup() {
+  const layout = root.querySelector('.setup-layout');
+  const center = document.createElement('section');
+  center.append(root.querySelector('.page-heading'), root.querySelector('.library-intro'));
+  center.querySelector('.total').prepend(center.querySelector('.desktop-heading'));
+  center.querySelector('.library-heading').textContent = 'Моя подборка';
+  layout.querySelector('.library').prepend(center.querySelector('.total'));
+  center.append(layout.querySelector('.selection-count'));
+  center.insertAdjacentHTML('beforeend', selectionSummary());
+  mountPanels(layout, center, layout.querySelector('.settings'));
+  for (const [id, side] of [['topics', 'left'], ['settings', 'right']]) {
+    center.querySelector('#choose-' + id).onclick = () => {
+      const panel = layout.querySelector('#' + side + '-panel');
+      if (panel.hidden) document.querySelector('#toggle-' + side).click();
+      panel.querySelector('input:not([type=hidden])').focus();
+    };
+  }
+}
+function desktopStudy() {
+  const center = document.createElement('section');
+  center.append(...root.querySelectorAll('.study-top, .question, .question-nav'));
+  const progress = root.querySelector('progress');
+  root.innerHTML = `<div class="study-layout">${libraryMarkup()}
+    <aside class="session"><h2>Тренировка</h2><p class="position"></p>
+      <h3>Оценки в подборке</h3><dl></dl>
+      <nav class="question-navigator" aria-label="Вопросы" hidden></nav>
+    </aside></div>`;
+  const right = root.querySelector('.session');
+  right.querySelector('.position').after(progress);
+  root.querySelector('.library').insertAdjacentHTML('afterbegin', '<h2>Темы для следующей тренировки</h2>');
+  mountPanels(root.querySelector('.study-layout'), center, right);
+  bindLibrary();
+  updateSelection();
+}
+function updateStatistics() {
+  const session = root.querySelector('.session');
+  if (!session) return;
+  const counts = {known: 0, review: 0, unmarked: 0};
+  for (const id of state.queue) counts[state.marks[id] || 'unmarked']++;
+  session.querySelector('.position').textContent = `Вопрос ${state.position + 1} из ${state.queue.length}`;
+  session.querySelector('dl').innerHTML = `
+    <dt>Знаю</dt><dd>${counts.known}</dd>
+    <dt>Повторить</dt><dd>${counts.review}</dd>
+    <dt>Без оценки</dt><dd>${counts.unmarked}</dd>`;
 }
