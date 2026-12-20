@@ -546,3 +546,14 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
   .navigator-drawer button{min-height:44px;font-size:14px}
   .navigator-drawer .nav-grid button{font-size:clamp(12px,3.5vw,14px)}
 }
+
+.settings .question-count{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:16px 0}
+.question-count label{position:relative;cursor:pointer}
+.question-count input{position:absolute;opacity:0}
+.question-count span{display:block;text-align:center;padding:9px 0;border:1px solid #dce3df;border-radius:10px;font-size:14px}
+.question-count input:checked+span{background:#eaf2ed;border-color:#30805a;color:#175b40;font-weight:650}
+.question-count input:disabled+span{opacity:.42;cursor:default}
+.question-count input:focus-visible+span{outline:2px solid #30805a;outline-offset:1px}
+#app .page-heading .resume{display:flex;flex:1 1 100%;flex-wrap:wrap;gap:6px 12px;padding:12px;margin:0;border:1px solid #dce3df;border-radius:14px;background:white;white-space:normal}
+#app .page-heading .resume>span{display:block;flex:1 1 180px;overflow-wrap:anywhere;font-size:13px}
+#app .resume #resume{width:auto;font-size:13px;padding:8px 12px;white-space:normal}

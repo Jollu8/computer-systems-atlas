@@ -5,7 +5,12 @@ const catalog = window.QUESTION_CATALOG;
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const all = new Map();
 const topics = new Map();
-let state = {selected: [], mode: 'ordered', onlyAnswers: false, onlyReview: false, marks: {}, session: {}, queue: [], position: 0, revealed: [], view: 'setup'};
+const questionCounts = [5, 10, 20, 50, 100, 0];
+const changesKey = KEY + '-changes-v1';
+let lastChanges = null;
+let revision = null;
+let changes = {};
+let state = {questionCount: 0, sessionVersion: 1, selected: [], mode: 'ordered', onlyAnswers: false, onlyReview: false, marks: {}, session: {}, queue: [], position: 0, revealed: [], view: 'setup'};
 let lastSave = null;
 let settingsExpanded = false;
 const libraryState = {query: '', open: null, scroll: 0};
@@ -55,6 +60,8 @@ function restore(saved) {
   // a full selection instead of automatically reopening a capped session.
   const legacyLimitedSession = Number.isSafeInteger(saved.limit) && saved.limit > 0;
   return {
+    questionCount: questionCounts.includes(saved.questionCount) ? saved.questionCount : 0,
+    sessionVersion: 1,
     selected: [...new Set(saved.selected)].filter(id => topics.has(id)),
     mode: saved.mode, onlyAnswers: saved.onlyAnswers === true,
     onlyReview: saved.onlyReview === true, marks, session, queue,
@@ -75,12 +82,37 @@ if (!catalog) {
   }
   try {
     lastSave = localStorage.getItem(KEY);
+    lastChanges = localStorage.getItem(changesKey);
     const saved = JSON.parse(lastSave);
-    if (saved) state = restore(saved);
+    if (saved) {
+      try {
+        if (saved.sessionVersion !== undefined && saved.sessionVersion !== 1) throw new Error('Unknown session');
+        state = restore(saved);
+      } catch (_) {
+        // A broken session must not erase valid historical ratings.
+        const marks = Object.fromEntries(Object.entries(saved.marks || {}).filter(([id, mark]) =>
+          all.has(id) && ['known', 'review'].includes(mark)));
+        state = restore({...state, marks});
+      }
+      revision = state.queue.length && typeof saved.revision === 'string' ? saved.revision : null;
+      if (revision && lastChanges) {
+        try {
+          const delta = JSON.parse(lastChanges);
+          if (delta?.revision === revision) {
+            state = applyChanges(saved, delta);
+            changes = delta.changes;
+          }
+        } catch (_) { /* Keep the last complete snapshot. */ }
+      }
+      // Positions in subsequent edits must refer to the filtered queue.
+      if (revision && state.queue.length !== saved.queue.length) revision = null;
+      if (state.view === 'study') state.view = 'setup';
+    }
   } catch (_) { /* A missing or invalid save starts a new session. */ }
   const url = new URL(location.href);
   const topic = topics.get(url.searchParams.get('topic'));
   if (topic) {
+    if (state.view === 'done') clearSession();
     Object.assign(state, {
       selected: [topic.id], view: 'setup', onlyAnswers: false, onlyReview: false,
     });
@@ -116,18 +148,58 @@ if (!catalog) {
     input.focus({preventScroll: true});
   }
 }
-function save() {
+function applyChanges(saved, delta) {
+  const {selected, mode, onlyAnswers, onlyReview, questionCount, position, view, changes} = delta;
+  const merged = {...saved, selected, mode, onlyAnswers, onlyReview, questionCount, position, view,
+    marks: {...saved.marks}, session: {...saved.session}};
+  const revealed = new Set(saved.revealed);
+  const queue = new Set(saved.queue);
+  if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw new Error('Invalid changes');
+  for (const [id, entry] of Object.entries(changes)) {
+    if (!entry || typeof entry.open !== 'boolean' || !['known', 'review', 'seen'].includes(entry.status)) throw new Error('Invalid change');
+    if (!queue.has(id) || !all.has(id)) continue;
+    if (entry.mark) merged.marks[id] = entry.mark;
+    else delete merged.marks[id];
+    merged.session[id] = entry.status;
+    if (entry.open === true) revealed.add(id);
+    else revealed.delete(id);
+  }
+  return restore({...merged, revealed: [...revealed]});
+}
+
+// Keep a bounded set of edits between full snapshots. A revision prevents
+// stale edits from being replayed after replacement or an interrupted write.
+function save(changedId) {
   const warning = document.querySelector('#storage-warning');
   try {
-    const next = JSON.stringify(state);
     const current = localStorage.getItem(KEY);
-    if (current !== lastSave && current !== next) {
+    if (current !== lastSave || localStorage.getItem(changesKey) !== lastChanges) {
+      if (!state.queue.length && current === JSON.stringify(state) && !localStorage.getItem(changesKey)) {
+        lastSave = current;
+        return true;
+      }
       warning.textContent = 'Прогресс изменён в другой вкладке. Здесь автосохранение приостановлено. Экспортируйте свои изменения перед обновлением страницы.';
       warning.hidden = false;
       return false;
     }
-    if (current !== next) localStorage.setItem(KEY, next);
-    lastSave = next;
+    if (changedId) changes[changedId] = {
+      mark: state.marks[changedId], status: state.session[changedId], open: state.revealed.includes(changedId),
+    };
+    if (revision && Object.keys(changes).length < 100) {
+      const {selected, mode, onlyAnswers, onlyReview, questionCount, position, view} = state;
+      const next = JSON.stringify({revision, selected, mode, onlyAnswers, onlyReview, questionCount, position, view, changes});
+      if (next !== lastChanges) localStorage.setItem(changesKey, next);
+      lastChanges = next;
+    } else {
+      const token = state.queue.length ? Date.now() + '-' + Math.random() : undefined;
+      const next = JSON.stringify({...state, revision: token});
+      if (current !== next) localStorage.setItem(KEY, next);
+      lastSave = next;
+      revision = token;
+      changes = {};
+      if (lastChanges) localStorage.removeItem(changesKey);
+      lastChanges = null;
+    }
     warning.hidden = true;
     return true;
   } catch (_) {
@@ -286,15 +358,46 @@ function bindLibrary() {
   };
   applySearch();
 }
+function resumeCard() {
+  if (!state.queue.length) return '';
+  const titles = [...new Set(state.queue.map(id => all.get(id).topic))];
+  const title = titles[0] + (titles.length > 1 ? ' и ещё ' + (titles.length - 1) : '');
+  return `<div class="resume"><span><strong>${escapeHtml(title)}</strong><br>Вопрос ${state.position + 1} из ${state.queue.length} · Просмотрено ${Object.keys(state.session).length}</span>
+    <button id="resume">Продолжить тренировку</button><button class="text-button" id="finish">Завершить</button></div>`;
+}
+
+function clearSession() {
+  revision = null;
+  Object.assign(state, {queue: [], session: {}, revealed: [], position: 0, view: 'setup'});
+}
+
 function setup() {
   root.innerHTML = `<div class="page-heading"><h1 class="library-heading" tabindex="-1"><span class="desktop-heading">Библиотека тем</span><span class="mobile-heading">Выберите темы</span></h1><span class="total"><strong>${all.size.toLocaleString('ru')}</strong><span>вопросов</span></span>
-    ${state.queue.length ? `<div class="resume"><span>Сохранённая тренировка · ${state.position + 1} из ${state.queue.length}</span><button id="resume" aria-label="Продолжить сохранённую подборку" title="Продолжить сохранённую подборку"><span class="resume-label">Продолжить</span><span aria-hidden="true">→</span></button></div>` : ''}</div>
+    ${resumeCard()}</div>
     <p class="library-intro">Отметьте интересующие темы и начните короткую тренировку.</p>
     <div class="setup-layout">${libraryMarkup()}
     <aside class="settings"><p class="eyebrow">ВАША ПОДБОРКА</p><h2>Настроить тренировку</h2><fieldset><legend>Порядок вопросов</legend><div class="segmented"><label><input type="radio" name="mode" value="ordered" ${state.mode === 'ordered' ? 'checked' : ''}><span>По порядку</span></label><label><input type="radio" name="mode" value="random" ${state.mode === 'random' ? 'checked' : ''}><span>Случайно</span></label></div></fieldset><label class="answer-filter"><input id="only-answers" type="checkbox" ${state.onlyAnswers ? 'checked' : ''}> Только с ответами</label><div class="setup-actions"><div class="selection-count" role="status" aria-live="polite" aria-atomic="true"><div class="selection-total"><strong id="selected-count"></strong><span id="selected-count-label">вопросов</span></div><p id="empty-hint" class="muted"></p></div><button class="primary" id="start"><span class="desktop-label">Начать тренировку →</span><span class="mobile-label">Начать →</span></button></div></aside></div>`;
   document.querySelectorAll('[name=mode]').forEach(input => input.onchange = () => { state.mode = input.value; updateSelection(); save(); });
   document.querySelector('#only-answers').onchange = event => { state.onlyAnswers = event.target.checked; updateSelection(); save(); };
-  document.querySelector('#start').onclick = start;
+  const startButton = root.querySelector('#start');
+  startButton.onclick = start;
+  if (state.queue.length) {
+    startButton.textContent = 'Начать новую →';
+    root.querySelector('#finish').onclick = () => {
+      if (!window.confirm('Завершить тренировку? Оценки сохранятся, продолжить подборку будет нельзя.')) return;
+      clearSession();
+      save();
+      render();
+    };
+  }
+  root.querySelector('.settings fieldset').insertAdjacentHTML('afterend', `<fieldset class="question-count"><legend>Количество вопросов</legend>
+    ${questionCounts.map(n => `<label><input type="radio" name="count" value="${n}" ${state.questionCount === n ? 'checked' : ''}><span>${n || 'Все'}</span></label>`).join('')}
+  </fieldset>`);
+  root.querySelectorAll('[name=count]').forEach(input => input.onchange = () => {
+    state.questionCount = Number(input.value);
+    updateSelection();
+    save();
+  });
   bindLibrary();
   addPracticeTools();
   addSettingsToggle();
@@ -328,7 +431,7 @@ function addSettingsToggle() {
 function updateSettingsSummary() {
   const summary = document.querySelector('#settings-summary');
   if (!summary) return;
-  summary.textContent = [state.mode === 'random' ? 'Случайный порядок' : 'По порядку', state.onlyAnswers ? 'с ответами' : '', state.onlyReview ? 'на повторение' : ''].filter(Boolean).join(' · ');
+  summary.textContent = [state.questionCount ? 'До ' + state.questionCount : 'Все вопросы', state.mode === 'random' ? 'Случайный порядок' : 'По порядку', state.onlyAnswers ? 'с ответами' : '', state.onlyReview ? 'на повторение' : ''].filter(Boolean).join(' · ');
 }
 function updateSelection() {
   if (state.view === 'setup') updateSetupCount();
@@ -348,11 +451,15 @@ function updateSelection() {
   });
 }
 function updateSetupCount() {
-  const count = pool().length;
+  const available = pool().length;
+  const count = Math.min(available, state.questionCount || available);
+  root.querySelectorAll('[name=count]').forEach(input => {
+    input.disabled = Number(input.value) > available && !input.checked;
+  });
   document.querySelector('#selected-count').textContent = count.toLocaleString('ru');
   document.querySelector('#selected-count-label').textContent = questionWord(count);
   document.querySelector('#start').disabled = !count;
-  document.querySelector('#empty-hint').textContent = !state.selected.length ? 'Выберите темы' : !count ? 'Нет вопросов по фильтрам' : `Выбрано тем: ${state.selected.length}`;
+  document.querySelector('#empty-hint').textContent = !state.selected.length ? 'Выберите темы' : !count ? 'Нет вопросов по фильтрам' : `Тем: ${state.selected.length} · Доступно: ${available}`;
   updateSettingsSummary();
   updateSummary(count);
 }
@@ -454,9 +561,11 @@ function start() {
     const j = Math.floor(Math.random() * (i + 1)); [queue[i], queue[j]] = [queue[j], queue[i]];
   }
   libraryState.scroll = window.scrollY;
-  beginSession(queue);
+  if (state.queue.length && !window.confirm('Начать новую тренировку вместо текущей? Оценки сохранятся, но вернуться к текущей подборке будет нельзя.')) return;
+  beginSession(state.questionCount ? queue.slice(0, state.questionCount) : queue);
 }
 function beginSession(queue) {
+  revision = null;
   Object.assign(state, {queue, position: 0, revealed: [], session: {}, view: 'study'});
   save();
   showQuestion();
@@ -666,7 +775,7 @@ function addQuestionRating(question) {
     state.session[question.id] = state.marks[question.id] || 'seen';
     container.querySelectorAll('[data-mark]').forEach(item =>
       item.setAttribute('aria-pressed', String(state.marks[question.id] === item.dataset.mark)));
-    save();
+    save(question.id);
     updateStatistics();
   });
 }
@@ -694,7 +803,7 @@ function study() {
   loadRenderResources();
   if (!state.session[q.id]) {
     state.session[q.id] = 'seen';
-    save();
+    save(q.id);
   }
   const revealed = state.revealed.includes(q.id);
   // Keep the fixed navigation in place while question content and scroll position change.
@@ -733,12 +842,21 @@ function study() {
   }
   document.querySelector('#back-setup').onclick = backToTopics;
   document.querySelector('#prev').onclick = () => { if (state.position) state.position--; save(); showQuestion(); };
-  document.querySelector('#next').onclick = () => { if (state.position + 1 < state.queue.length) state.position++; else state.view = 'done'; save(); showQuestion(); };
+  document.querySelector('#next').onclick = () => {
+    if (state.position + 1 < state.queue.length) state.position++;
+    else {
+      if (Object.keys(state.session).length < state.queue.length &&
+          !window.confirm('Остались непросмотренные вопросы. Завершить тренировку и сохранить оценки?')) return;
+      state.view = 'done';
+    }
+    save();
+    showQuestion();
+  };
   const reveal = document.querySelector('#reveal');
   if (reveal) reveal.onclick = () => {
     const showing = !state.revealed.includes(q.id);
     state.revealed = showing ? [...state.revealed, q.id] : state.revealed.filter(id => id !== q.id);
-    save();
+    save(q.id);
     reveal.textContent = showing ? 'Скрыть ответ' : 'Показать ответ';
     reveal.setAttribute('aria-expanded', String(showing));
     const answer = article.querySelector('#question-answer');
@@ -759,7 +877,7 @@ function study() {
 }
 function complete() {
   root.innerHTML = `<section class="completion"><p class="eyebrow">ПОДБОРКА ЗАВЕРШЕНА</p><h1 tabindex="-1">Хорошая работа.</h1><p>Вы дошли до конца подборки из ${state.queue.length} вопросов.</p><div><button class="primary" id="choose">Выбрать темы</button><button id="repeat">Повторить подборку</button></div></section>`;
-  document.querySelector('#choose').onclick = backToTopics;
+  document.querySelector('#choose').onclick = () => { clearSession(); backToTopics(); };
   document.querySelector('#repeat').onclick = () => beginSession(state.queue);
   const review = state.queue.filter(id => state.marks[id] === 'review');
   if (review.length) {
@@ -795,6 +913,7 @@ function addPracticeTools() {
       if (imported.app !== KEY || imported.version !== 1) throw new Error('Unknown format');
       const restored = restore(imported.state);
       if (!window.confirm('Заменить текущий прогресс данными из файла?')) return;
+      revision = null;
       state = restored;
       const persisted = save();
       render();

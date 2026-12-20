@@ -31,7 +31,7 @@ test('a stale tab cannot overwrite another tab or resurrect cleared progress', (
   const active = context();
   let stored = null;
   stale.localStorage = active.localStorage = {
-    getItem: () => stored,
+    getItem: key => key === 'interview-practice-v1' ? stored : null,
     setItem: (_, value) => { stored = value; },
   };
   assert.equal(vm.runInContext('save()', active), true);
@@ -98,10 +98,11 @@ test('completed legacy sessions remain completed', () => {
   assert.equal(Object.hasOwn(restored, 'limit'), false);
 });
 
-function startSession(mode, {onlyAnswers = false, onlyReview = false} = {}) {
+function startSession(mode, {onlyAnswers = false, onlyReview = false, questionCount = 0} = {}) {
   const sandbox = context();
+  sandbox.window.confirm = () => true;
   sandbox.window.scrollY = 120;
-  sandbox.options = {mode, onlyAnswers, onlyReview};
+  sandbox.options = {mode, onlyAnswers, onlyReview, questionCount};
   vm.runInContext(`
     all.clear(); topics.clear();
     const selectedQuestions = Array.from({length: 60}, (_, index) => ({
@@ -536,4 +537,51 @@ test('ratings belong to the current run and repeat preserves history', () => {
   vm.runInContext('beginSession(state.queue)', sandbox);
   assert.deepEqual(snapshot().session, {'topic:q0': 'seen'});
   assert.equal(snapshot().marks['topic:q0'], 'known');
+});
+
+
+test('question count caps the filtered pool in both orders', () => {
+  for (const mode of ['ordered', 'random']) {
+    const filters = {onlyReview: true, onlyAnswers: true};
+    const available = startSession('ordered', filters).queue;
+    for (const questionCount of [5, 10, 20, 50, 100, 0]) {
+      const {queue} = startSession(mode, {...filters, questionCount});
+      assert.equal(queue.length, Math.min(available.length, questionCount || Infinity));
+      assert.equal(new Set(queue).size, queue.length);
+      assert.ok(queue.every(id => available.includes(id)));
+      if (mode === 'ordered') assert.deepEqual(queue, available.slice(0, queue.length));
+    }
+  }
+});
+
+test('small edits restore a random queue independently of new settings and removed questions', () => {
+  const sandbox = context();
+  const data = new Map();
+  sandbox.localStorage = {
+    getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, value),
+    removeItem: key => data.delete(key),
+  };
+  sandbox.original = original;
+  vm.runInContext("state = restore({...original, queue: ['q2','q1'], position: 0}); save()", sandbox);
+  const snapshot = data.get('interview-practice-v1');
+  vm.runInContext(`
+    state.session.q2 = 'seen'; save('q2');
+    state.position = 1; state.mode = 'ordered'; state.questionCount = 10;
+    state.session.q1 = state.marks.q1 = 'review'; save('q1');
+  `, sandbox);
+  assert.equal(data.get('interview-practice-v1'), snapshot);
+  sandbox.saved = JSON.parse(snapshot);
+  sandbox.delta = JSON.parse(data.get('interview-practice-v1-changes-v1'));
+  const read = () => JSON.parse(vm.runInContext('JSON.stringify(applyChanges(saved, delta))', sandbox));
+  const result = read();
+  assert.deepEqual(result.queue, ['q2', 'q1']);
+  assert.deepEqual(result.session, {q2: 'seen', q1: 'review'});
+  assert.deepEqual(result.revealed, ['q1']);
+  assert.equal(result.mode, 'ordered');
+  assert.equal(result.questionCount, 10);
+  assert.equal(result.position, 1);
+  vm.runInContext("all.delete('q2')", sandbox);
+  assert.deepEqual(read().queue, ['q1']);
+  assert.equal(read().position, 0);
 });
