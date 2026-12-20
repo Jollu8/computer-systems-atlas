@@ -130,9 +130,14 @@ if (!catalog) {
   } catch (_) { /* Keep the default layout when storage is unavailable. */ }
   wideLayout = window.matchMedia('(min-width: 1200px)');
   wideLayout.addEventListener('change', () => { overlayOpen = false; syncPanels(); });
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && overlayOpen) closeOverlay();
-  });
+  const shortcuts = document.querySelector('#enable-shortcuts');
+  const shortcutKey = KEY + '-shortcuts';
+  try { shortcuts.checked = localStorage.getItem(shortcutKey) !== 'off'; }
+  catch (_) { shortcuts.checked = true; }
+  shortcuts.onchange = () => {
+    try { localStorage.setItem(shortcutKey, shortcuts.checked ? 'on' : 'off'); } catch (_) {}
+  };
+  document.addEventListener('keydown', handleShortcut);
   mobileLayout.addEventListener('change', () => {
     root.replaceChildren();
     fitMobileViewport();
@@ -272,13 +277,91 @@ function addCodeCopyButtons(container) {
     wrapper.append(toolbar, pre);
   });
 }
+function bindHelp(container) {
+  const settings = container.querySelector('#choose-settings');
+  (settings || container).insertAdjacentHTML(settings ? 'afterend' : 'beforeend', '<button class="shortcut-button" aria-label="Горячие клавиши" aria-haspopup="dialog" title="Горячие клавиши (?)">?</button>');
+  container.querySelector('.shortcut-button').onclick = () => document.querySelector('#shortcut-help').showModal();
+}
+function placeProgress() {
+  const session = root.querySelector('.session');
+  if (!session) return;
+  const anchor = document.body.dataset.focusMode === 'true'
+    ? root.querySelector('.study-top') : session.querySelector('.position');
+  anchor.after(root.querySelector('progress'));
+}
+function toggleFocus() {
+  const active = document.body.dataset.focusMode !== 'true';
+  document.body.dataset.focusMode = String(active);
+  placeProgress();
+  root.querySelector('#focus-mode')?.setAttribute('aria-pressed', String(active));
+  root.querySelector('.question-title')?.focus({preventScroll: true});
+}
+function handleShortcut(event) {
+  if (event.defaultPrevented || event.isComposing || event.repeat || event.ctrlKey ||
+      event.altKey || event.metaKey || (event.shiftKey && event.key !== '?')) return;
+  // Native dialogs and popovers own Escape and all navigation while open.
+  if (document.querySelector('dialog[open], [aria-modal="true"]') ||
+      (window.HTMLElement.prototype.showPopover && root.querySelector('#study-menu')?.matches(':popover-open'))) return;
+  const focused = document.body.dataset.focusMode === 'true';
+  if (event.key === 'Escape') {
+    if (event.target.matches('select, input[type=search]') && event.target.value) return;
+    if (overlayOpen) closeOverlay();
+    else if (focused) toggleFocus();
+    else {
+      const panel = event.target.closest('.side-panel') ||
+        (event.target.matches('.panel-button[aria-expanded=true]') && document.getElementById(event.target.getAttribute('aria-controls'))) ||
+        (studyLibraryOpen && root.querySelector('#left-panel'));
+      if (!panel) return;
+      const toggle = document.querySelector('[aria-controls="' + panel.id + '"].panel-button');
+      toggle.click();
+      (root.querySelector('.question-title') || toggle).focus({preventScroll: true});
+    }
+    event.preventDefault();
+    return;
+  }
+  if (overlayOpen || !document.querySelector('#enable-shortcuts').checked ||
+      event.target.isContentEditable || event.target.closest(
+        'input, textarea, select, button, a, summary, label, iframe, audio, video, [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="textbox"], [role="slider"], [role="checkbox"], [role="combobox"], [role="tab"], [role="menuitem"]'
+      )) return;
+  const key = event.key.toLowerCase();
+  const study = state.view === 'study';
+  const topicsKey = key === 'b' || key === 'и';
+  const settingsKey = key === 's' || key === 'ы';
+  let selector;
+  if (key === '?') selector = '.shortcut-button';
+  else if (topicsKey || settingsKey) {
+    if (study && topicsKey && !mobileLayout.matches) {
+      if (focused) {
+        toggleFocus();
+        if (studyLibraryOpen && wideLayout.matches) {
+          event.preventDefault();
+          root.querySelector('#topic-search').focus();
+          return;
+        }
+      }
+      selector = '#toggle-left';
+    } else {
+      if (study) root.querySelector('#back-setup')?.click();
+      selector = topicsKey ? '#choose-topics' : '#choose-settings';
+    }
+  } else if (study) {
+    selector = {' ': '#reveal', arrowleft: '#prev', arrowright: '#next',
+      '1': '[data-mark="known"]', '2': '[data-mark="review"]', f: '#focus-mode', а: '#focus-mode'}[key];
+  }
+  const button = selector && document.querySelector(selector);
+  if (!button || button.matches(':disabled, [aria-disabled=true]') || button.closest('[hidden], [inert]')) return;
+  event.preventDefault();
+  button.click();
+}
 function render() {
   root.querySelector('dialog[open]')?.close();
   if (state.view !== 'study') {
+    delete document.body.dataset.focusMode;
     commentsController?.abort();
   }
   if (document.body.dataset.view !== state.view || mobileLayout.matches) {
-    overlayOpen = studyLibraryOpen = false;
+    overlayOpen = false;
+    if (document.body.dataset.view !== state.view) studyLibraryOpen = false;
     document.querySelectorAll('.panel-button').forEach(button => button.remove());
   }
   document.body.dataset.view = state.view;
@@ -403,6 +486,9 @@ function setup() {
   addSettingsToggle();
   if (mobileLayout.matches) mobileSetup();
   else desktopSetup();
+  bindHelp(root.querySelector('.selection-summary'));
+  root.querySelector('#choose-topics').title = 'Библиотека тем (B / И)';
+  root.querySelector('#choose-settings').title = 'Настройки (S / Ы)';
   const resume = document.querySelector('#resume');
   if (resume) resume.onclick = () => { libraryState.scroll = window.scrollY; state.view = 'study'; save(); showQuestion(); };
   updateSelection();
@@ -757,7 +843,7 @@ function mobileStudy(article) {
     shortcut.onclick = () => {
       menu.hidePopover();
       if (toggle.getAttribute('aria-expanded') === 'false') toggle.click();
-      toggle.focus();
+      (root.querySelector('.question-title') || toggle).focus({preventScroll: true});
       toggle.scrollIntoView({block: 'start'});
     };
     menu.append(shortcut);
@@ -768,7 +854,7 @@ function mobileStudy(article) {
 function addQuestionRating(question) {
   const mark = state.marks[question.id];
   const container = root.querySelector('.question-nav');
-  container.insertAdjacentHTML('afterbegin', `<fieldset class="question-rating"><legend>Ваша оценка</legend><button data-mark="known" aria-pressed="${mark === 'known'}">Знаю</button><button data-mark="review" aria-pressed="${mark === 'review'}">Повторить</button></fieldset>`);
+  container.insertAdjacentHTML('afterbegin', `<fieldset class="question-rating"><legend>Ваша оценка</legend><button title="Знаю (1)" data-mark="known" aria-pressed="${mark === 'known'}">Знаю</button><button title="Повторить (2)" data-mark="review" aria-pressed="${mark === 'review'}">Повторить</button></fieldset>`);
   container.querySelectorAll('[data-mark]').forEach(button => button.onclick = () => {
     if (state.marks[question.id] === button.dataset.mark) delete state.marks[question.id];
     else state.marks[question.id] = button.dataset.mark;
@@ -808,7 +894,13 @@ function study() {
   const revealed = state.revealed.includes(q.id);
   // Keep the fixed navigation in place while question content and scroll position change.
   if (!root.querySelector('.question')) {
-    root.innerHTML = '<div class="study-top"><button class="text-button" id="back-setup">← К темам</button><span></span></div><progress aria-label="Прогресс"></progress><article class="question"></article><nav class="question-nav" aria-label="Навигация по вопросам"><button id="prev">← Назад</button><button class="primary" id="next"></button></nav>';
+    root.innerHTML = '<div class="study-top"><button class="text-button" id="back-setup" aria-label="К темам">← К темам</button><span></span></div><progress aria-label="Прогресс"></progress><article class="question"></article><nav class="question-nav" aria-label="Навигация по вопросам"><button id="prev" title="Назад (←)">← Назад</button><button class="primary" id="next" title="Далее (→)"></button></nav>';
+    const top = root.querySelector('.study-top');
+    top.insertAdjacentHTML('beforeend', `<button id="focus-mode" aria-pressed="${document.body.dataset.focusMode === 'true'}" aria-label="Режим концентрации" title="Режим концентрации (F / А)">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6"/></svg>
+    </button>`);
+    top.querySelector('#focus-mode').onclick = toggleFocus;
+    bindHelp(top);
   }
   if (catalog && !mobileLayout.matches && !root.querySelector('.workspace')) desktopStudy();
   root.querySelectorAll('.more-actions, #study-menu, .question-nav #reveal, .question-nav .question-rating')
@@ -834,7 +926,7 @@ function study() {
   if (revealed || !q.answer) {
     addQuestionRating(q);
   }
-  if (q.answer) root.querySelector('#prev').insertAdjacentHTML('beforebegin', `<button class="reveal" id="reveal" aria-controls="question-answer" aria-expanded="${revealed}">${revealed ? 'Скрыть ответ' : 'Показать ответ'}</button>`);
+  if (q.answer) root.querySelector('#prev').insertAdjacentHTML('beforebegin', `<button class="reveal" id="reveal" title="Показать или скрыть ответ (Пробел)" aria-controls="question-answer" aria-expanded="${revealed}">${revealed ? 'Скрыть ответ' : 'Показать ответ'}</button>`);
   if (mobileLayout.matches) mobileStudy(article);
   else if (root.querySelector('.workspace')) {
     article.scrollTop = 0;
@@ -1011,6 +1103,7 @@ function desktopStudy() {
   right.querySelector('.position').after(progress);
   root.querySelector('.library').insertAdjacentHTML('afterbegin', '<h2>Темы для следующей тренировки</h2>');
   mountPanels(root.querySelector('.study-layout'), center, right);
+  if (document.body.dataset.focusMode === 'true') placeProgress();
   bindLibrary();
   updateSelection();
 }

@@ -557,3 +557,34 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
 #app .page-heading .resume{display:flex;flex:1 1 100%;flex-wrap:wrap;gap:6px 12px;padding:12px;margin:0;border:1px solid #dce3df;border-radius:14px;background:white;white-space:normal}
 #app .page-heading .resume>span{display:block;flex:1 1 180px;overflow-wrap:anywhere;font-size:13px}
 #app .resume #resume{width:auto;font-size:13px;padding:8px 12px;white-space:normal}
+
+/* Training shortcuts and focus mode */
+#shortcut-help{width:min(420px,94vw);padding:22px;border:0;border-radius:18px;color:inherit;box-shadow:0 12px 50px #12221f30}
+#shortcut-help::backdrop{background:#15221e66}
+#shortcut-help form{float:right}
+#shortcut-help button{padding:4px 12px;font-size:20px}
+#shortcut-help label{display:flex;align-items:center;gap:8px;font-size:14px;color:#175b43}
+#shortcut-help dl{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px;font-size:14px}
+#shortcut-help dd{margin:0;text-align:right}
+#shortcut-help kbd{padding:2px 6px;border:1px solid #d5dad8;border-radius:5px;background:#f5f7f6;font:600 13px system-ui}
+#shortcut-help small{color:#53665a}
+.selection-summary .shortcut-button,.study-top :is(#focus-mode,.shortcut-button){
+  display:grid;place-items:center;flex:none;width:40px;height:40px;padding:0;border-radius:12px;color:#175b43
+}
+.study-top #focus-mode{margin-left:auto}
+.study-top #focus-mode[aria-pressed=true]{color:white;background:#19654e}
+body[data-focus-mode=true] :is(.topbar,.site-footer,.side-panel,#back-setup,.source-link,.question-comments,.more-actions){display:none}
+@media(min-width:769px){
+  body[data-view=study][data-focus-mode=true]{grid-template-rows:minmax(0,1fr)}
+  body[data-focus-mode=true] .work-center{max-width:900px;margin-inline:auto}
+}
+@media(max-width:768px){
+  .selection-summary{grid-template-columns:1.2fr 1fr auto;align-items:center}
+  .study-top{flex-wrap:wrap}
+  .study-top :is(#focus-mode,.shortcut-button){width:44px;height:44px}
+}
+.work-center>progress{flex:none;max-width:none;margin:0}
+@media(max-width:359px){
+  .study-top #back-setup{font-size:0;min-width:44px}
+  .study-top #back-setup::before{content:'←';font-size:18px}
+}

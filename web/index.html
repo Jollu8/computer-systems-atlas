@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#185f4b">
   <title>Computer Systems Atlas — тренажёр</title>
-  <link rel="stylesheet" href="style.css?v=36ebda92d01fc7c0">
+  <link rel="stylesheet" href="style.css?v=6523cbe4610d2d1f">
   <template id="render-resources">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/styles/github-dark.min.css">
@@ -22,11 +22,27 @@
     };
   </script>
   <script defer src="data.js?v=78e9475d6a3aed4c"></script>
-  <script defer src="app.js?v=2f5b69f00a495bbe"></script>
+  <script defer src="app.js?v=8f640d055eb8a7bd"></script>
 </head>
 <body>
   <header class="topbar"><a class="brand" href="index.html"><span class="brandmark" aria-hidden="true">CS</span><span lang="en">Computer Systems Atlas</span></a><nav aria-label="Обучение"><a class="roadmap-link" href="roadmap.html">Учебный план <span aria-hidden="true">→</span></a></nav></header>
   <main id="app"><p role="status">Загрузка тем…</p></main>
+  <dialog id="shortcut-help" aria-labelledby="shortcut-heading">
+    <form method="dialog"><button aria-label="Закрыть справку" autofocus>×</button></form>
+    <h2 id="shortcut-heading">Горячие клавиши</h2>
+    <label><input type="checkbox" id="enable-shortcuts"> Включить горячие клавиши</label>
+    <dl>
+      <dt>Показать или скрыть ответ</dt><dd><kbd>Пробел</kbd></dd>
+      <dt>Назад / далее</dt><dd><kbd>←</kbd> <kbd>→</kbd></dd>
+      <dt>Знаю / повторить</dt><dd><kbd>1</kbd> <kbd>2</kbd></dd>
+      <dt>Режим концентрации</dt><dd><kbd>F</kbd> / А</dd>
+      <dt>Библиотека тем</dt><dd><kbd>B</kbd> / И</dd>
+      <dt>Настройки тренировки</dt><dd><kbd>S</kbd> / Ы</dd>
+      <dt>Справка</dt><dd><kbd>?</kbd></dd>
+      <dt>Закрыть панель или выйти из режима концентрации</dt><dd><kbd>Esc</kbd></dd>
+    </dl>
+    <small>Команды работают вне полей ввода и кнопок. Esc доступна всегда.</small>
+  </dialog>
   <footer class="site-footer">
     <nav aria-label="Проект и автор">
       <a id="footer-source" href="https://github.com/Jollu8/computer-systems-atlas" target="_blank" rel="noopener noreferrer">Исходники на GitHub</a>
