@@ -5,7 +5,7 @@ const catalog = window.QUESTION_CATALOG;
 const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const all = new Map();
 const topics = new Map();
-let state = {selected: [], mode: 'ordered', onlyAnswers: false, onlyReview: false, marks: {}, queue: [], position: 0, revealed: [], view: 'setup'};
+let state = {selected: [], mode: 'ordered', onlyAnswers: false, onlyReview: false, marks: {}, session: {}, queue: [], position: 0, revealed: [], view: 'setup'};
 let lastSave = null;
 let settingsExpanded = false;
 const libraryState = {query: '', open: null, scroll: 0};
@@ -46,13 +46,18 @@ function restore(saved) {
     if (!['known', 'review'].includes(mark)) throw new Error('Invalid mark');
     if (all.has(id)) marks[id] = mark;
   }
+  const session = {};
+  for (const id of queue) {
+    const status = saved.session?.[id];
+    if (status === 'seen' || (marks[id] && status === marks[id])) session[id] = status;
+  }
   // Keep earlier sessions available through Resume while letting users build
   // a full selection instead of automatically reopening a capped session.
   const legacyLimitedSession = Number.isSafeInteger(saved.limit) && saved.limit > 0;
   return {
     selected: [...new Set(saved.selected)].filter(id => topics.has(id)),
     mode: saved.mode, onlyAnswers: saved.onlyAnswers === true,
-    onlyReview: saved.onlyReview === true, marks, queue,
+    onlyReview: saved.onlyReview === true, marks, session, queue,
     position,
     revealed: [...new Set(saved.revealed)].filter(id => all.has(id)),
     view: queue.length ? (legacyLimitedSession && saved.view === 'study' ? 'setup' : saved.view) : 'setup',
@@ -405,10 +410,8 @@ function mobileSetup() {
       }
     };
   });
-  drawer.querySelector('.drawer-close').onclick = done.onclick = () => drawer.close();
-  drawer.onclick = event => {
-    if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) drawer.close();
-  };
+  bindDrawerClose(drawer);
+  done.onclick = () => drawer.close();
   function open(index) {
     drawer.showModal();
     select(index);
@@ -451,7 +454,12 @@ function start() {
     const j = Math.floor(Math.random() * (i + 1)); [queue[i], queue[j]] = [queue[j], queue[i]];
   }
   libraryState.scroll = window.scrollY;
-  Object.assign(state, {queue, position: 0, revealed: [], view: 'study'}); save(); showQuestion();
+  beginSession(queue);
+}
+function beginSession(queue) {
+  Object.assign(state, {queue, position: 0, revealed: [], session: {}, view: 'study'});
+  save();
+  showQuestion();
 }
 function showQuestion() {
   focusOnQuestion = true;
@@ -594,8 +602,40 @@ function addQuestionComments(article, question) {
     if (!panel.hidden && retry.hidden) load();
   };
 }
+function bindDrawerClose(drawer) {
+  drawer.querySelector('.drawer-close').onclick = () => drawer.close();
+  drawer.onclick = event => {
+    if (event.target === drawer && event.clientX < drawer.getBoundingClientRect().left) drawer.close();
+  };
+}
+
 function mobileStudy(article) {
   const top = root.querySelector('.study-top');
+  const indicator = top.querySelector('span');
+  let drawer = root.querySelector('.navigator-drawer');
+  if (!drawer) {
+    root.insertAdjacentHTML('beforeend', `
+      <dialog class="setup-drawer navigator-drawer" aria-label="Вопросы тренировки">
+        <div class="drawer-header"><strong>Вопросы тренировки</strong>
+          <button class="drawer-close" aria-label="Закрыть">×</button></div>
+        <nav class="question-navigator" aria-label="Вопросы"></nav>
+      </dialog>`);
+    drawer = root.querySelector('.navigator-drawer');
+    bindDrawerClose(drawer);
+    const trigger = document.createElement('button');
+    trigger.className = 'position-button';
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    indicator.replaceWith(trigger);
+    trigger.append(indicator);
+    trigger.onclick = () => {
+      const nav = drawer.querySelector('nav');
+      renderNavigator(nav);
+      drawer.showModal();
+      nav.scrollTop = 0;
+    };
+    root.querySelector('progress').onclick = () => trigger.click();
+  }
+  indicator.parentElement.setAttribute('aria-label', 'Открыть вопросы тренировки, ' + indicator.textContent);
   top.insertAdjacentHTML('beforeend', `
     <button class="more-actions" popovertarget="study-menu" aria-label="Ещё действия">•••</button>
     <div id="study-menu" popover></div>`);
@@ -623,6 +663,7 @@ function addQuestionRating(question) {
   container.querySelectorAll('[data-mark]').forEach(button => button.onclick = () => {
     if (state.marks[question.id] === button.dataset.mark) delete state.marks[question.id];
     else state.marks[question.id] = button.dataset.mark;
+    state.session[question.id] = state.marks[question.id] || 'seen';
     container.querySelectorAll('[data-mark]').forEach(item =>
       item.setAttribute('aria-pressed', String(state.marks[question.id] === item.dataset.mark)));
     save();
@@ -651,6 +692,10 @@ function study() {
     return;
   }
   loadRenderResources();
+  if (!state.session[q.id]) {
+    state.session[q.id] = 'seen';
+    save();
+  }
   const revealed = state.revealed.includes(q.id);
   // Keep the fixed navigation in place while question content and scroll position change.
   if (!root.querySelector('.question')) {
@@ -715,13 +760,11 @@ function study() {
 function complete() {
   root.innerHTML = `<section class="completion"><p class="eyebrow">ПОДБОРКА ЗАВЕРШЕНА</p><h1 tabindex="-1">Хорошая работа.</h1><p>Вы дошли до конца подборки из ${state.queue.length} вопросов.</p><div><button class="primary" id="choose">Выбрать темы</button><button id="repeat">Повторить подборку</button></div></section>`;
   document.querySelector('#choose').onclick = backToTopics;
-  document.querySelector('#repeat').onclick = () => { state.position = 0; state.revealed = []; state.view = 'study'; save(); showQuestion(); };
+  document.querySelector('#repeat').onclick = () => beginSession(state.queue);
   const review = state.queue.filter(id => state.marks[id] === 'review');
   if (review.length) {
     document.querySelector('.completion>div').insertAdjacentHTML('beforeend', `<button id="review-session">Повторить сложные (${review.length})</button>`);
-    document.querySelector('#review-session').onclick = () => {
-      state.queue = review; state.position = 0; state.revealed = []; state.view = 'study'; save(); showQuestion();
-    };
+    document.querySelector('#review-session').onclick = () => beginSession(review);
   }
   if (focusOnQuestion) {
     document.querySelector('.completion h1').focus({preventScroll: true});
@@ -842,8 +885,8 @@ function desktopStudy() {
   const progress = root.querySelector('progress');
   root.innerHTML = `<div class="study-layout">${libraryMarkup()}
     <aside class="session"><h2>Тренировка</h2><p class="position"></p>
-      <h3>Оценки в подборке</h3><dl></dl>
-      <nav class="question-navigator" aria-label="Вопросы" hidden></nav>
+      <nav class="question-navigator" aria-label="Вопросы текущей тренировки"></nav>
+      <h3>Оценки в подборке за всё время</h3><dl></dl>
     </aside></div>`;
   const right = root.querySelector('.session');
   right.querySelector('.position').after(progress);
@@ -855,6 +898,7 @@ function desktopStudy() {
 function updateStatistics() {
   const session = root.querySelector('.session');
   if (!session) return;
+  renderNavigator(session.querySelector('.question-navigator'));
   const counts = {known: 0, review: 0, unmarked: 0};
   for (const id of state.queue) counts[state.marks[id] || 'unmarked']++;
   session.querySelector('.position').textContent = `Вопрос ${state.position + 1} из ${state.queue.length}`;
@@ -862,4 +906,70 @@ function updateStatistics() {
     <dt>Знаю</dt><dd>${counts.known}</dd>
     <dt>Повторить</dt><dd>${counts.review}</dd>
     <dt>Без оценки</dt><dd>${counts.unmarked}</dd>`;
+}
+
+function navigatorPage(filter, page) {
+  const size = 50;
+  const counts = {all: state.queue.length, known: 0, review: 0, seen: 0, unseen: 0, unmarked: 0};
+  const indices = [];
+  let current = -1;
+  state.queue.forEach((id, index) => {
+    const status = state.session[id] || 'unseen';
+    counts[status]++;
+    const unmarked = status === 'seen' || status === 'unseen';
+    if (unmarked) counts.unmarked++;
+    if (filter === 'all' || filter === status || (filter === 'unmarked' && unmarked)) {
+      if (index === state.position) current = indices.length;
+      indices.push(index);
+    }
+  });
+  const pages = Math.ceil(indices.length / size);
+  const automatic = Math.max(0, Math.floor(current / size));
+  page = Math.max(0, Math.min(page ?? automatic, pages - 1));
+  return {counts, page, pages, indices: indices.slice(page * size, (page + 1) * size)};
+}
+
+function renderNavigator(nav, filter = nav.dataset.filter || 'all', requestedPage) {
+  const current = state.session[state.queue[state.position]];
+  if (nav.dataset.position !== String(state.position) &&
+      ((filter === 'review' && current !== 'review') || (filter === 'unmarked' && current !== 'seen'))) {
+    filter = 'all';
+  }
+  nav.dataset.position = state.position;
+  const {counts, page, pages, indices} = navigatorPage(filter, requestedPage);
+  const labels = {known: 'Знаю', review: 'Повторить', seen: 'Просмотрен без оценки', unseen: 'Не просмотрен'};
+  const filters = {all: 'Все', review: 'Повторить', unmarked: 'Без оценки'};
+  nav.dataset.filter = filter;
+  nav.innerHTML = `
+    <div class="nav-legend">${Object.entries(labels).map(([key, label]) =>
+      `<div class="${key}">${label} <b>${counts[key]}</b></div>`).join('')}</div>
+    <div class="nav-filters">${Object.entries(filters).map(([key, label]) =>
+      `<button data-filter="${key}" aria-pressed="${filter === key}">${label} <b>${counts[key]}</b></button>`).join('')}</div>
+    ${pages > 1 ? `<div class="nav-pages">
+      <button data-step="-1" aria-label="Предыдущая страница" ${page === 0 ? 'disabled' : ''}>←</button>
+      <span role="status">${page + 1} из ${pages}</span>
+      <button data-step="1" aria-label="Следующая страница" ${page === pages - 1 ? 'disabled' : ''}>→</button>
+    </div>` : ''}
+    <div class="nav-grid">${indices.map(index => {
+      const status = state.session[state.queue[index]] || 'unseen';
+      const label = `Вопрос ${index + 1}, ${labels[status]}`;
+      return `<button data-index="${index}" class="${status}" aria-label="${label}" title="${label}"
+        ${index === state.position ? 'aria-current="step"' : ''}>${index + 1}</button>`;
+    }).join('')}</div>
+    ${pages ? '' : '<p role="status">Нет вопросов по этому фильтру</p>'}`;
+  nav.onclick = event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const {index, step, filter: selected} = button.dataset;
+    if (index !== undefined) {
+      nav.closest('dialog')?.close();
+      state.position = Number(index);
+      save();
+      showQuestion();
+    } else {
+      renderNavigator(nav, selected || filter, step ? page + Number(step) : undefined);
+      const target = nav.querySelector(step ? `[data-step="${step}"]:enabled` : `button[data-filter="${selected}"]`);
+      (target || nav.querySelector('[data-step]:enabled'))?.focus({preventScroll: true});
+    }
+  };
 }

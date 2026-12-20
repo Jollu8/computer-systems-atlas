@@ -492,3 +492,48 @@ test('Giscus keeps its thread on answer changes and preloads near the viewport',
   assert.equal(nextScript.getAttribute('data-term'), 'topic:q1');
   assert.equal(sandbox.window.GISCUS_CONFIG.repoId, 'R_123');
 });
+
+for (const size of [1, 50, 500, 20000]) {
+  test(`navigator preserves session order and pages for ${size} questions`, () => {
+    const sandbox = context();
+    sandbox.size = size;
+    vm.runInContext(`
+      state.queue = Array.from({length: size}, (_, i) => 'q' + (size - i));
+      for (const id of state.queue) all.set(id, {id});
+      state.position = size - 1;
+      state.marks = {q1: 'known', q2: 'review'};
+      state.session = {q1: 'seen'};
+      state = restore(JSON.parse(JSON.stringify(state)));
+    `, sandbox);
+    const page = (filter, number) => JSON.parse(vm.runInContext(
+      `JSON.stringify(navigatorPage('${filter}', ${number}))`, sandbox));
+    const last = page('all');
+    assert.equal(last.page, Math.ceil(size / 50) - 1);
+    assert.equal(last.indices.at(-1), size - 1);
+    assert.equal(last.indices.length, Math.min(50, size));
+    assert.deepEqual(last.counts, {all: size, known: 0, review: 0, seen: 1, unseen: size - 1, unmarked: size});
+    assert.deepEqual(page('review').indices, []);
+    if (size === 1) return;
+    vm.runInContext("state.session.q2 = 'review'; state.session.q1 = 'known'", sandbox);
+    assert.deepEqual(page('review').indices, [size - 2]);
+    assert.equal(page('unmarked', 0).indices.length, Math.min(50, size - 2));
+    assert.equal(page('all').counts.known, 1);
+    assert.equal(vm.runInContext("state.queue[0]", sandbox), 'q' + size);
+  });
+}
+
+test('ratings belong to the current run and repeat preserves history', () => {
+  const {sandbox, document, snapshot} = studyContext();
+  document.querySelector('#reveal').click();
+  const known = document.querySelector('[data-mark="known"]');
+  known.click();
+  assert.equal(snapshot().session['topic:q0'], 'known');
+  known.click();
+  assert.equal(snapshot().session['topic:q0'], 'seen');
+  known.click();
+  vm.runInContext('state.position = 3; showQuestion()', sandbox);
+  assert.deepEqual(snapshot().session, {'topic:q0': 'known', 'topic:q3': 'seen'});
+  vm.runInContext('beginSession(state.queue)', sandbox);
+  assert.deepEqual(snapshot().session, {'topic:q0': 'seen'});
+  assert.equal(snapshot().marks['topic:q0'], 'known');
+});
