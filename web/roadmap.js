@@ -89,6 +89,7 @@
         <button id="progressToggle" aria-controls="guide" aria-expanded="false" title="Статистика и рекомендации"></button>
         <input id="query" type="search" placeholder="Поиск" aria-label="Поиск по маршруту" aria-controls="results">
         <button id="menuToggle" aria-label="Меню" aria-controls="mapTools" aria-expanded="false">☰</button>
+        <button id="enterFocus" aria-label="Режим фокуса" title="Режим фокуса (F)">⛶</button>
         <button id="pin" aria-label="Закрепить панель" aria-pressed="false">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
             <path d="M7 3h10M9 3l-1 8-3 3v1h14v-1l-3-3-1-8M12 15v7"/>
@@ -133,6 +134,7 @@
     </header>
     <div id="graphView">
       <div id="map" aria-label="Граф маршрута"></div>
+      <button id="exitFocus" aria-label="Выйти из режима фокуса" title="Выйти из режима фокуса (Esc)" inert>⛶</button>
     </div>
     <div id="results" aria-live="polite"></div>
     <dialog aria-labelledby="nodeTitle">
@@ -164,6 +166,7 @@
   let popup = null;
   try { pinned = localStorage.getItem(pinKey) === '1'; } catch {}
   function showPanel(open, panel = null, hover = false) {
+    if (bar.inert) return;
     transient = hover;
     popup = open ? panel : null;
     drawer.inert = !open;
@@ -225,7 +228,23 @@
   bar.onfocusout = event => {
     if (event.relatedTarget && !bar.contains(event.relatedTarget) && !dialog.open) showPanel(pinned);
   };
+  const exitFocus = $('#exitFocus');
+  function setFocusMode(enabled) {
+    bar.inert = enabled;
+    exitFocus.inert = !enabled;
+    if (!dialog.open) (enabled ? exitFocus : $('#enterFocus')).focus({preventScroll:true});
+  }
+  $('#enterFocus').onclick = () => setFocusMode(true);
+  exitFocus.onclick = () => setFocusMode(false);
   document.addEventListener('keydown', event => {
+    const toggle = event.code === 'KeyF' || event.key.toLowerCase() === 'f';
+    if (!list && (toggle || (bar.inert && event.key === 'Escape'))) {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
+          event.target.isContentEditable || event.target.matches?.('input, textarea, select')) return;
+      event.preventDefault();
+      if (!event.repeat) setFocusMode(!bar.inert);
+      return;
+    }
     if (event.key !== 'Escape' || dialog.open || drawer.inert) return;
     event.preventDefault();
     $('#menuToggle').focus({preventScroll:true});
@@ -233,7 +252,7 @@
   });
   for (const type of ['pointerdown', 'wheel']) {
     main.addEventListener(type, event => {
-      if (bar.contains(event.target) || dialog.contains(event.target)) return;
+      if (bar.inert || bar.contains(event.target) || dialog.contains(event.target)) return;
       if (popup || (!pinned && !drawer.inert) || bar.contains(document.activeElement)) dismiss();
     }, {capture:true, passive:true});
   }
@@ -552,12 +571,14 @@
     if (matches && !list && !dialog.open) showPanel(true, $('#searchPanel'));
     else if (popup === $('#searchPanel')) showPanel(true);
     highlight();
-    fit();
+    if (!bar.inert) fit();
   }
   function mode(value) {
+    if (value && bar.inert) setFocusMode(false);
     list = value;
     main.classList.toggle('listView', list);
     $('.zoom').hidden = list;
+    $('#enterFocus').hidden = list;
     measureTools();
     dismiss();
     $('#listMode').setAttribute('aria-pressed', list);
@@ -592,7 +613,7 @@
   }
   $('#minus').onclick = () => zoom(0.8);
   $('#plus').onclick = () => zoom(1.25);
-  window.addEventListener('resize', fit);
+  window.addEventListener('resize', () => bar.inert ? cy.resize() : fit());
 
   function openNode(n) {
     selected = n;
