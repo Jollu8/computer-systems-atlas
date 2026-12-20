@@ -134,11 +134,12 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
 .question-title img{max-width:100%;height:auto}
 .question-title table{display:block;overflow-x:auto;font-size:16px;font-weight:400}
 .question-title pre,.answer pre{max-width:100%;overscroll-behavior-x:contain}
-.question-comments{margin:40px 0 24px;padding-top:24px;border-top:1px solid #d6ddd8}
-.question-comments h2{margin:0 0 6px;font-size:20px}
-.question-comments p{margin:0 0 18px;font-size:14px;color:#59675f}
-.question-comments [role=status]{min-height:44px;padding:12px;border-radius:8px;background:#f0f3f1}
-.question-comments .giscus{margin-top:16px}
+.question-comments{margin:18px 0}
+.question-comments button{padding:7px 12px;font-size:14px;min-height:36px}
+.question-comments > button::after{content:" ＋"}
+.question-comments > button[aria-expanded=true]::after{content:" −"}
+.question-comments [role=status]:not(:empty){padding:8px 0;font-size:14px;color:#59675f}
+.question-comments iframe{display:block;width:100%;height:1px;border:0;margin-top:10px}
 .copy-code{min-height:44px}
 .question-rating button{min-width:112px}
 .learning-page> a:first-child{display:inline-flex;align-items:center;min-height:44px}
@@ -500,8 +501,6 @@ button:focus-visible,a:focus-visible,summary:focus-visible,input:focus-visible,s
   .question details summary{color:#19654e;font-weight:600;gap:8px}
   .question details summary::before{content:'+'}
   .question details[open] summary::before{content:'−'}
-  .question .question-comments{margin:0;padding:0;border:0}
-  .question-comments h2{position:absolute;clip-path:inset(50%)}
   .work-center .question-nav{display:flex;gap:8px;padding:10px;flex-wrap:wrap;border-radius:14px;background:white;justify-content:flex-end}
   .work-center .question-nav :is(button,#next){min-width:0;min-height:42px;width:auto;margin:0;padding:8px 12px;font-size:14px}
   .work-center .question-rating{display:flex;gap:6px;margin:0 auto 0 0;min-width:0}

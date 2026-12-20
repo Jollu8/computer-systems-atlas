@@ -10,7 +10,7 @@ let lastSave = null;
 let settingsExpanded = false;
 const libraryState = {query: '', open: null, scroll: 0};
 let focusOnQuestion = false;
-let commentsObserver = null;
+let commentsController;
 let actionBarObserver = null;
 let wideLayout;
 let panelPreferences = {};
@@ -198,8 +198,7 @@ function addCodeCopyButtons(container) {
 function render() {
   root.querySelector('dialog[open]')?.close();
   if (state.view !== 'study') {
-    commentsObserver?.disconnect();
-    commentsObserver = null;
+    commentsController?.abort();
   }
   if (document.body.dataset.view !== state.view || mobileLayout.matches) {
     overlayOpen = studyLibraryOpen = false;
@@ -512,57 +511,88 @@ function addQuestionComments(article, question) {
     typeof config[key] === 'string' && config[key].trim() &&
     !config[key].includes('[ENTER'))) return;
 
-  commentsObserver?.disconnect();
-  commentsObserver = null;
   const section = document.createElement('section');
-  section.setAttribute('class', 'question-comments');
-  section.setAttribute('aria-labelledby', 'question-comments-heading');
-  const heading = document.createElement('h2');
-  heading.id = 'question-comments-heading';
-  heading.textContent = 'Обсуждение вопроса';
-  const description = document.createElement('p');
-  description.textContent = 'Обсуждайте вопрос, предлагайте ответы и примеры.';
-  const status = document.createElement('p');
-  status.setAttribute('role', 'status');
-  status.textContent = 'Обсуждение загрузится при прокрутке сюда.';
+  section.className = 'question-comments';
+  section.innerHTML = `<button aria-expanded="false" aria-controls="comments-panel">Обсуждение</button>
+    <div id="comments-panel" hidden><div role="status"></div><button hidden>Повторить загрузку</button></div>`;
   article.append(section);
-  section.append(heading, description, status);
+  const [toggle, panel] = section.children;
+  const [status, retry] = panel.children;
+  commentsController = new AbortController();
+  const {signal} = commentsController;
+  let frame, timer;
 
-  const load = () => {
-    status.textContent = 'Загружаем обсуждение…';
-    const script = document.createElement('script');
-    for (const [name, value] of Object.entries({
-      src: 'https://giscus.app/client.js',
-      'data-repo': config.repo,
-      'data-repo-id': config.repoId,
-      'data-category': config.category,
-      'data-category-id': config.categoryId,
-      'data-mapping': 'specific',
-      'data-term': question.id,
-      'data-strict': '0',
-      'data-reactions-enabled': '1',
-      'data-emit-metadata': '0',
-      'data-input-position': 'bottom',
-      'data-theme': 'preferred_color_scheme',
-      'data-lang': 'ru',
-      crossorigin: 'anonymous',
-    })) script.setAttribute(name, value);
-    script.async = true;
-    script.onload = () => status.remove();
-    script.onerror = () => { status.textContent = 'Не удалось загрузить обсуждение. Обновите страницу.'; };
-    section.append(script);
-  };
-
-  if (typeof IntersectionObserver === 'undefined') load();
-  else {
-    commentsObserver = new IntersectionObserver(entries => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
-      commentsObserver?.disconnect();
-      commentsObserver = null;
-      load();
-    }, {rootMargin: '1000px 0px'});
-    commentsObserver.observe(section);
+  function resetFrame() {
+    clearTimeout(timer);
+    frame?.remove();
+    frame = null;
   }
+  function fail() {
+    resetFrame();
+    status.textContent = 'Не удалось загрузить обсуждение.';
+    retry.hidden = false;
+  }
+  function load(anonymous = false) {
+    if (frame || signal.aborted) return;
+    if (location.protocol === 'file:') {
+      status.textContent = 'Для обсуждения откройте тренажёр через HTTP или HTTPS.';
+      return;
+    }
+    retry.hidden = true;
+    status.textContent = 'Загружаем обсуждение…';
+    // Match client.js specific mapping and login callback without reinstalling its listeners.
+    const url = new URL(location.href);
+    let session = url.searchParams.get('giscus') || '';
+    url.searchParams.delete('giscus');
+    url.hash = '';
+    try {
+      if (session) {
+        localStorage.setItem('giscus-session', JSON.stringify(session));
+        history.replaceState(history.state, '', url.href);
+      } else session = JSON.parse(localStorage.getItem('giscus-session')) || '';
+    } catch { /* Storage may be disabled. */ }
+    const params = new URLSearchParams({
+      repo: config.repo, repoId: config.repoId, category: config.category,
+      categoryId: config.categoryId, term: question.id, strict: '0',
+      origin: url.href, backLink: url.href, session: anonymous ? '' : session,
+      theme: 'preferred_color_scheme', reactionsEnabled: '1', emitMetadata: '0',
+      inputPosition: 'bottom', description: document.querySelector('meta[name="description"]')?.content || '',
+    });
+    frame = document.createElement('iframe');
+    frame.title = 'Обсуждение вопроса';
+    frame.allow = 'clipboard-write';
+    frame.src = 'https://giscus.app/ru/widget?' + params;
+    timer = setTimeout(fail, 20000);
+    panel.append(frame);
+  }
+
+  signal.onabort = resetFrame;
+  window.addEventListener('message', event => {
+    if (!frame || event.origin !== 'https://giscus.app' || event.source !== frame.contentWindow) return;
+    const message = event.data?.giscus;
+    if (!message) return;
+    const error = String(message.error || '');
+    if (message.signOut || /Bad credentials|Invalid state value|State has expired/.test(error)) {
+      try { localStorage.removeItem('giscus-session'); } catch {}
+      if (new URL(frame.src).searchParams.get('session')) {
+        resetFrame();
+        load(true);
+        return;
+      }
+    }
+    if (error && !error.includes('Discussion not found')) return fail();
+    if (Number(message.resizeHeight) > 0) {
+      clearTimeout(timer);
+      status.textContent = '';
+      frame.style.height = Number(message.resizeHeight) + 'px';
+    }
+  }, {signal});
+  retry.onclick = () => load();
+  toggle.onclick = () => {
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    if (!panel.hidden && retry.hidden) load();
+  };
 }
 function mobileStudy(article) {
   const top = root.querySelector('.study-top');
@@ -571,24 +601,17 @@ function mobileStudy(article) {
     <div id="study-menu" popover></div>`);
   const menu = top.querySelector('#study-menu');
   menu.append(article.querySelector('.source-link'));
-  const comments = article.querySelector('.question-comments');
-  if (comments) {
-    comments.hidden = true;
-    comments.tabIndex = -1;
-    const toggle = document.createElement('button');
-    toggle.textContent = 'Обсуждение';
-    toggle.setAttribute('aria-expanded', 'false');
-    toggle.onclick = () => {
+  const toggle = article.querySelector('.question-comments > button');
+  if (toggle) {
+    const shortcut = document.createElement('button');
+    shortcut.textContent = 'Обсуждение';
+    shortcut.onclick = () => {
       menu.hidePopover();
-      comments.hidden = !comments.hidden;
-      toggle.textContent = comments.hidden ? 'Обсуждение' : 'Свернуть обсуждение';
-      toggle.setAttribute('aria-expanded', String(!comments.hidden));
-      if (!comments.hidden) {
-        comments.focus({preventScroll: true});
-        comments.scrollIntoView({block: 'start'});
-      }
+      if (toggle.getAttribute('aria-expanded') === 'false') toggle.click();
+      toggle.focus();
+      toggle.scrollIntoView({block: 'start'});
     };
-    menu.append(toggle);
+    menu.append(shortcut);
   }
   article.scrollTop = 0;
 }
@@ -607,6 +630,7 @@ function addQuestionRating(question) {
   });
 }
 function study() {
+  if (root.querySelector('.question')?.dataset.questionId !== state.queue[state.position]) commentsController?.abort();
   const q = all.get(state.queue[state.position]);
   if (!q) { state.view = 'setup'; save(); render(); return; }
   if (q.question === undefined) {
@@ -645,10 +669,11 @@ function study() {
   const previousQuestionId = article.dataset.questionId;
   const comments = previousQuestionId === q.id
     ? article.querySelector('.question-comments') : null;
-  article.innerHTML = `<p class="eyebrow">${escapeHtml(q.section)} / ${escapeHtml(q.topic)}</p><p class="group">${escapeHtml(q.group)}</p><div class="question-title" role="heading" aria-level="1" tabindex="-1">${q.question}</div>${q.answer ? `<div id="question-answer" class="answer" ${revealed ? '' : 'hidden'}>${revealed ? q.answer : ''}</div>` : '<p class="no-answer">Ответ пока не добавлен</p>'}<a class="source-link" href="../${q.id.split(':')[0]}" target="_blank" rel="noopener">Исходный материал ↗</a>`;
+  // Keep the live iframe connected across renders of the same question.
+  for (const child of [...article.children]) if (child !== comments) child.remove();
+  article.insertAdjacentHTML('afterbegin', `<p class="eyebrow">${escapeHtml(q.section)} / ${escapeHtml(q.topic)}</p><p class="group">${escapeHtml(q.group)}</p><div class="question-title" role="heading" aria-level="1" tabindex="-1">${q.question}</div>${q.answer ? `<div id="question-answer" class="answer" ${revealed ? '' : 'hidden'}>${revealed ? q.answer : ''}</div>` : '<p class="no-answer">Ответ пока не добавлен</p>'}<a class="source-link" href="../${q.id.split(':')[0]}" target="_blank" rel="noopener">Исходный материал ↗</a>`);
   article.dataset.questionId = q.id;
-  if (comments) article.append(comments);
-  else addQuestionComments(article, q);
+  if (!comments) addQuestionComments(article, q);
   renderMath(article);
   highlightCode(article);
   addCodeCopyButtons(article);
@@ -660,13 +685,6 @@ function study() {
   else if (root.querySelector('.workspace')) {
     article.scrollTop = 0;
     updateStatistics();
-    const section = article.querySelector('.question-comments');
-    if (section) {
-      const details = document.createElement('details');
-      details.innerHTML = '<summary>Обсуждение вопроса</summary>';
-      section.before(details);
-      details.append(section);
-    }
   }
   document.querySelector('#back-setup').onclick = backToTopics;
   document.querySelector('#prev').onclick = () => { if (state.position) state.position--; save(); showQuestion(); };
