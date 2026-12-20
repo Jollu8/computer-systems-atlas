@@ -26,6 +26,11 @@
 .switch,.zoom {gap:4px}
 #mapBar {position:fixed;inset:0 0 auto;z-index:10;background:var(--canvas);box-shadow:0 1px var(--line)}
 .compactBar {display:flex;align-items:center;height:40px;gap:6px;padding:0 10px}
+.compactBar > a {flex:none;min-width:32px;text-align:center;line-height:40px}
+@media(max-width:480px) {
+  .compactBar > a {font-size:21px}
+  .compactBar > a span {display:none}
+}
 #tree .compactBar h1 {margin:0;font-size:15px;line-height:1}
 #tree .compactBar :is(button,input) {height:32px;min-height:32px;padding:0 8px}
 #tree .compactBar button {display:grid;place-items:center;min-width:32px}

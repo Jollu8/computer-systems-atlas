@@ -153,7 +153,12 @@
   $('#titleToggle').title = heading.textContent;
   $('h1').id = heading.id;
   heading.remove();
-  $('#settings').append(main.querySelector('a'), nav);
+  const home = main.querySelector('a');
+  $('#settings').append(home.cloneNode(true), nav);
+  home.title = 'Вернуться в Computer Systems Atlas';
+  home.setAttribute('aria-label', home.title);
+  home.innerHTML = '←<span> Атлас</span>';
+  $('.compactBar').prepend(home);
   main.append(ui, article);
   document.documentElement.dataset.theme = 'dark';
   main.classList.add('roadmap');
